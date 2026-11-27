@@ -1,0 +1,65 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: looma_auth
+      POSTGRES_USER: looma_auth_app
+      POSTGRES_PASSWORD: ${PGPASSWORD:-change_me_in_production}
+    ports:
+      - "5432:5432"
+    volumes:
+      - looma_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U looma_auth_app -d looma_auth"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-change_me_redis}"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - looma_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  smtp:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  looma-auth:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      ISSUER_URL: ${ISSUER_URL:-https://auth.looma.app}
+      DATABASE_URL: postgres://looma_auth_app:${PGPASSWORD:-change_me_in_production}@postgres:5432/looma_auth
+      REDIS_URL: redis://:${REDIS_PASSWORD:-change_me_redis}@redis:6379
+      SMTP_HOST: smtp
+      SMTP_PORT: 1025
+      ENCRYPTION_MASTER_KEY: ${ENCRYPTION_MASTER_KEY:?Set ENCRYPTION_MASTER_KEY}
+      COOKIE_SECRET: ${COOKIE_SECRET:?Set COOKIE_SECRET}
+      TOKEN_PEPPER: ${TOKEN_PEPPER:?Set TOKEN_PEPPER}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://auth.looma.app}
+
+volumes:
+  looma_pg_data:
+  looma_redis_data:

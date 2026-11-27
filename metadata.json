@@ -1,0 +1,5 @@
+{
+  "name": "Looma Auth",
+  "description": "Independent identity, authentication, and OAuth 2.0 / OpenID Connect authorization platform owned and operated by Looma.",
+  "requestFramePermissions": []
+}
