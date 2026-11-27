@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { startAuthentication } from '@simplewebauthn/browser';
-import { ArrowRight, CheckCircle2, KeyRound, Mail, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, KeyRound, Mail, Menu, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { apiRequest, type ApiError } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { LoomaWordmark } from './LoomaBrand';
@@ -14,7 +14,7 @@ import {
 const ARCHITECTURAL_IMAGE = '/src/assets/images/looma_auth_architecture_1795771957228.jpg';
 
 interface AuthPagesProps {
-  mode: 'login' | 'register' | 'recovery' | 'verify-email' | 'admin-login';
+  mode: 'login' | 'register' | 'developer-register' | 'recovery' | 'verify-email' | 'admin-login';
   navigate: (path: string) => void;
   searchParams: URLSearchParams;
 }
@@ -28,7 +28,9 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
   } = useAuth();
 
   const isAdminPortal = mode === 'admin-login';
+  const isDeveloperRegister = mode === 'developer-register';
   const [showAdminSetup, setShowAdminSetup] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -71,6 +73,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
     setError(null);
     setNotice(null);
     setMfaTicket(null);
+    setMobileNavOpen(false);
     if (!isAdminPortal) {
       setShowAdminSetup(false);
     }
@@ -84,13 +87,22 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
   }, [mode, isAdminPortal, searchParams.toString()]);
 
   useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen]);
+
+  useEffect(() => {
     if (isAdminPortal) {
       refreshBootstrap();
     }
   }, [isAdminPortal, refreshBootstrap]);
 
   useEffect(() => {
-    if (mode !== 'register' && !showAdminSetup) return;
+    if (mode !== 'register' && mode !== 'developer-register' && !showAdminSetup) return;
     const clean = username.trim();
     if (clean.length < 3 || !/^[a-zA-Z0-9._-]+$/.test(clean)) {
       setUsernameStatus('idle');
@@ -220,10 +232,17 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
           dateOfBirth: dateOfBirth || undefined,
           accountType,
           businessName: accountType === 'business' ? businessName : undefined,
+          role: isDeveloperRegister ? 'developer' : 'user',
         },
       });
       await refreshSession();
-      navigate(returnTo.startsWith('/') ? returnTo : '/account');
+      if (searchParams.get('returnTo')?.startsWith('/')) {
+        navigate(searchParams.get('returnTo')!);
+      } else if (isDeveloperRegister) {
+        navigate('/developer');
+      } else {
+        navigate('/account');
+      }
     } catch (err) {
       setError((err as ApiError).message || 'Unable to create account.');
     } finally {
@@ -313,79 +332,124 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAFAFB] text-[#0F172A]">
+    <div className="min-h-screen flex flex-col bg-[#FAFAFB] text-[#0F172A] overflow-x-clip w-full">
       {isAdminPortal ? (
-        <header className="h-16 bg-white border-b border-slate-200 px-6 lg:px-10 flex items-center justify-between gap-6">
-          <LoomaWordmark onClick={() => navigate('/admin')} />
-          <span className="text-xs font-medium text-slate-500">Administration Console</span>
+        <header className="h-14 sm:h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-3 sm:gap-6">
+          <LoomaWordmark label="Admin" onClick={() => navigate('/admin')} />
+          <span className="text-xs font-medium text-slate-500 truncate">Administration Console</span>
         </header>
       ) : (
-        /* Strict 3-zone Top Bar Contract */
-        <header className="h-16 bg-white border-b border-slate-200 px-6 lg:px-10 flex items-center justify-between gap-8">
-          <LoomaWordmark onClick={() => navigate('/login')} />
+        /* Top Bar with Responsive Mobile Navigation */
+        <header className="bg-white border-b border-slate-200 relative">
+          <div className="h-14 sm:h-16 px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-3 sm:gap-8">
+            <LoomaWordmark onClick={() => navigate('/login')} />
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600" aria-label="Identity navigation">
-            <button
-              type="button"
-              onClick={() => navigate('/login')}
-              className={`hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                mode === 'login' ? 'text-[#0F172A] underline underline-offset-8 decoration-[#1D4ED8] decoration-2' : ''
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/register')}
-              className={`hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                mode === 'register' ? 'text-[#0F172A] underline underline-offset-8 decoration-[#1D4ED8] decoration-2' : ''
-              }`}
-            >
-              Create Account
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/recovery')}
-              className={`hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                mode === 'recovery' ? 'text-[#0F172A] underline underline-offset-8 decoration-[#1D4ED8] decoration-2' : ''
-              }`}
-            >
-              Recovery
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/verify-email')}
-              className={`hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                mode === 'verify-email' ? 'text-[#0F172A] underline underline-offset-8 decoration-[#1D4ED8] decoration-2' : ''
-              }`}
-            >
-              Verify Email
-            </button>
-          </nav>
-
-          <div className="shrink-0">
-            {mode === 'login' ? (
-              <button
-                type="button"
-                onClick={() => navigate('/register')}
-                className="px-4 py-2 text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Create Account
-              </button>
-            ) : (
+            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600" aria-label="Identity navigation">
               <button
                 type="button"
                 onClick={() => navigate('/login')}
-                className="px-4 py-2 text-sm font-medium text-white bg-[#0F172A] hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className={`hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'login' ? 'text-[#0F172A] underline underline-offset-8 decoration-[#1D4ED8] decoration-2' : ''
+                }`}
               >
                 Sign In
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => navigate('/register')}
+                className={`hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'register' ? 'text-[#0F172A] underline underline-offset-8 decoration-[#1D4ED8] decoration-2' : ''
+                }`}
+              >
+                Create Account
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/recovery')}
+                className={`hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'recovery' ? 'text-[#0F172A] underline underline-offset-8 decoration-[#1D4ED8] decoration-2' : ''
+                }`}
+              >
+                Recovery
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/verify-email')}
+                className={`hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'verify-email' ? 'text-[#0F172A] underline underline-offset-8 decoration-[#1D4ED8] decoration-2' : ''
+                }`}
+              >
+                Verify Email
+              </button>
+            </nav>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {mode === 'login' ? (
+                <button
+                  type="button"
+                  onClick={() => navigate('/register')}
+                  className="px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Create Account
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => navigate('/login')}
+                  className="px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-medium text-white bg-[#0F172A] hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Sign In
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen((prev) => !prev)}
+                aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                aria-expanded={mobileNavOpen}
+                className="md:hidden min-w-[44px] min-h-[44px] -mr-2 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                {mobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+            </div>
           </div>
+
+          {mobileNavOpen && (
+            <nav
+              aria-label="Mobile identity navigation"
+              className="md:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-1"
+            >
+              {[
+                { id: 'login', label: 'Sign In', path: '/login' },
+                { id: 'register', label: 'Create Account', path: '/register' },
+                { id: 'recovery', label: 'Account Recovery', path: '/recovery' },
+                { id: 'verify-email', label: 'Verify Email', path: '/verify-email' },
+              ].map((item) => {
+                const active = mode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      navigate(item.path);
+                    }}
+                    className={`w-full text-left px-3 py-2.5 min-h-[44px] rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#1D4ED8]/10 text-[#1D4ED8]'
+                        : 'text-slate-700 hover:bg-slate-100 hover:text-[#0F172A]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
         </header>
       )}
 
-      <main className={isAdminPortal ? 'flex-1 flex items-center justify-center p-6 sm:p-10' : 'flex-1 grid grid-cols-1 lg:grid-cols-12 items-stretch'}>
+      <main className={isAdminPortal ? 'flex-1 flex items-center justify-center p-4 sm:p-8 lg:p-10' : 'flex-1 grid grid-cols-1 lg:grid-cols-12 items-stretch'}>
         {/* Left Architectural Visual Column (Consumer & Developer Identity Portal) */}
         {!isAdminPortal && (
           <section className="hidden lg:flex lg:col-span-5 relative overflow-hidden bg-slate-900">
@@ -398,30 +462,30 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
             <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-slate-950/20" />
             <div className="relative z-10 mt-auto p-10 text-white max-w-lg">
               <p className="text-xs font-medium tracking-wide text-slate-200 mb-3">
-                Independent Identity Provider · OAuth 2.0 &amp; OpenID Connect
+                Looma Identity
               </p>
               <h1 className="text-3xl font-semibold tracking-tight leading-tight mb-4">
-                One sovereign Looma identity across every application.
+                One Looma account across every connected application.
               </h1>
               <p className="text-sm text-slate-200 leading-relaxed mb-6">
-                Sign in seamlessly to Looma Social, Looma Messenger, Looma Ads, and Looma Commerce with Argon2id credentials, WebAuthn passkeys, and hardware-backed two-step verification.
+                Sign in seamlessly with passkeys, two-step verification, and clear permission controls you can review or revoke anytime.
               </p>
               <div className="flex items-center gap-3 text-xs text-slate-300 border-t border-white/15 pt-4">
-                <span>Permanent Looma UID</span>
+                <span>Private by design</span>
                 <span aria-hidden="true">·</span>
-                <span>RS256 Signed Tokens</span>
+                <span>Passkey ready</span>
                 <span aria-hidden="true">·</span>
-                <span>PKCE Enforced</span>
+                <span>Revocable access</span>
               </div>
             </div>
           </section>
         )}
 
         {/* Form Column */}
-        <section className={isAdminPortal ? 'w-full max-w-[460px]' : 'lg:col-span-7 flex items-center justify-center p-6 sm:p-10 lg:p-14'}>
+        <section className={isAdminPortal ? 'w-full max-w-[460px]' : 'lg:col-span-7 flex items-center justify-center p-4 sm:p-8 lg:p-14'}>
           <div className="w-full max-w-[480px]">
             {isAdminPortal && !bootstrapInitialized && !showAdminSetup && (
-              <div className="mb-6 p-4 bg-white border border-slate-200 rounded-xl flex items-start justify-between gap-4">
+              <div className="mb-6 p-4 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
                 <div>
                   <p className="text-sm font-semibold text-[#0F172A]">
                     Platform Administrator Setup Available
@@ -436,14 +500,14 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
                     setError(null);
                     setShowAdminSetup(true);
                   }}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-[#0F172A] hover:bg-slate-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-3 py-2 text-xs font-medium text-white bg-[#0F172A] hover:bg-slate-800 rounded-lg whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
                 >
                   Initialize Admin
                 </button>
               </div>
             )}
 
-            <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
+            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-8">
               {error && (
                 <div
                   role="alert"
@@ -567,7 +631,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
                     </div>
                   )}
 
-                  <div className="flex items-center gap-3 pt-2">
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
                     <button
                       type="submit"
                       disabled={submitting}
@@ -622,7 +686,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
                       {submitting ? 'Verifying...' : 'Verify and Sign In'}
                     </button>
 
-                    <div className="flex items-center justify-between pt-2 text-xs text-slate-600">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-slate-600">
                       <button
                         type="button"
                         onClick={() => {
@@ -654,7 +718,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
                       <p className="text-sm text-slate-600 mt-1">
                         {isAdminPortal
                           ? 'Authorized Looma identity and security administrators only.'
-                          : 'Access your Looma Account Center, Developer Platform, and connected apps.'}
+                          : 'Sign in to manage your Looma account and connected applications.'}
                       </p>
                     </div>
 
@@ -740,14 +804,18 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
                     )}
                   </form>
                 )
-              ) : mode === 'register' ? (
+              ) : mode === 'register' || mode === 'developer-register' ? (
                 <form onSubmit={handleRegisterSubmit} className="space-y-4">
                   <div className="mb-2">
                     <h2 className="text-2xl font-semibold tracking-tight text-[#0F172A]">
-                      Create your Looma identity
+                      {isDeveloperRegister
+                        ? 'Create a Looma Developer account'
+                        : 'Create your Looma identity'}
                     </h2>
                     <p className="text-sm text-slate-600 mt-1">
-                      Generates a permanent Looma UID valid across all Looma services.
+                      {isDeveloperRegister
+                        ? 'Create your Looma Developer account to register and manage apps.'
+                        : 'Create your Looma account to sign in across connected apps.'}
                     </p>
                   </div>
 
@@ -886,17 +954,21 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
                     disabled={submitting || usernameStatus === 'taken'}
                     className="w-full py-2.5 px-4 text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                   >
-                    {submitting ? 'Creating account...' : 'Create Looma Account'}
+                    {submitting
+                      ? 'Creating account...'
+                      : isDeveloperRegister
+                      ? 'Create Developer Account'
+                      : 'Create Looma Account'}
                   </button>
 
                   <p className="text-xs text-slate-600 text-center pt-1">
-                    Already have an account?{' '}
+                    {isDeveloperRegister ? 'Already have a Developer account? ' : 'Already have an account? '}
                     <button
                       type="button"
-                      onClick={() => navigate('/login')}
+                      onClick={() => navigate(isDeveloperRegister ? '/developer' : '/login')}
                       className="font-medium text-[#1D4ED8] hover:underline cursor-pointer"
                     >
-                      Sign in
+                      {isDeveloperRegister ? 'Return to Developer Platform' : 'Sign in'}
                     </button>
                   </p>
                 </form>
@@ -915,7 +987,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
                     <label htmlFor="rec-email" className="block text-xs font-medium text-slate-700">
                       Request reset link via email
                     </label>
-                    <div className="flex gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         id="rec-email"
                         type="email"
@@ -923,7 +995,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
                         value={recoveryEmail}
                         onChange={(e) => setRecoveryEmail(e.target.value)}
                         placeholder="you@domain.com"
-                        className="flex-1 px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+                        className="flex-1 min-w-0 px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
                       />
                       <button
                         type="submit"
@@ -1005,7 +1077,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, navigate, searchPara
                         onClick={() => navigate('/account')}
                         className="px-4 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
                       >
-                        Continue to Account Center
+                        Continue to Dashboard
                       </button>
                     </div>
                   ) : (

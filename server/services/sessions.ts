@@ -4,6 +4,16 @@ import type { AppConfig } from '../config.ts';
 import type { DatabaseClient } from '../db/client.ts';
 import { generateId, generateOpaqueToken, hashOpaqueToken, timingSafeEqualStrings } from './crypto.ts';
 import { getIdentityPolicies } from './policies.ts';
+import { SigningKeyService } from './keys.ts';
+import {
+  type AppRole,
+  DEVELOPER_CONSOLE_CLIENT_ID,
+  canAccessAdminApp,
+  canAccessDeveloperApp,
+  canAccessUserApp,
+  getRoleDisplayLabel,
+  isAdminRole,
+} from './roles.ts';
 
 export const SESSION_COOKIE_NAME = 'looma_auth_sid';
 
@@ -108,7 +118,7 @@ export interface AuthenticatedContext {
     username: string;
     email: string;
     emailVerified: boolean;
-    role: 'member' | 'developer' | 'security_admin' | 'super_admin';
+    role: AppRole;
     status: string;
     accountType: 'personal' | 'business';
     businessName: string | null;
@@ -221,7 +231,7 @@ export async function resolveSession(
     date_of_birth: string | null;
     avatar_url: string | null;
     status: string;
-    role: 'member' | 'developer' | 'security_admin' | 'super_admin';
+    role: AppRole;
     account_type: 'personal' | 'business';
     business_name: string | null;
     email_verified: boolean;
@@ -328,6 +338,30 @@ export async function requireAuthenticatedSession(
   return auth;
 }
 
+/**
+ * Enforces User Account Center access: requires `user` role (or Administrator override).
+ * Developer-only accounts are restricted to the Developer Platform.
+ */
+export async function requireUserAppSession(
+  db: DatabaseClient,
+  config: AppConfig,
+  request: FastifyRequest,
+  reply: FastifyReply
+): Promise<AuthenticatedContext | null> {
+  const auth = await requireAuthenticatedSession(db, config, request, reply);
+  if (!auth) return null;
+  if (!canAccessUserApp(auth.user.role)) {
+    reply.code(403).send({
+      error: 'role_forbidden',
+      requiredRole: 'user',
+      currentRole: auth.user.role,
+      message: `This area requires a standard Looma User account.`,
+    });
+    return null;
+  }
+  return auth;
+}
+
 export async function requireAdminSession(
   db: DatabaseClient,
   config: AppConfig,
@@ -336,12 +370,193 @@ export async function requireAdminSession(
 ): Promise<AuthenticatedContext | null> {
   const auth = await requireAuthenticatedSession(db, config, request, reply);
   if (!auth) return null;
-  if (auth.user.role !== 'super_admin' && auth.user.role !== 'security_admin') {
+  if (!canAccessAdminApp(auth.user.role)) {
     reply.code(403).send({
       error: 'forbidden',
+      requiredRole: 'admin',
+      currentRole: auth.user.role,
       message: 'Administrative privileges are required to access this resource.',
     });
     return null;
   }
   return auth;
+}
+
+export interface DeveloperOAuthContext {
+  tokenId: string;
+  clientId: string;
+  scopes: string[];
+  expiresAt: string;
+  isAdminOverride: boolean;
+  user: {
+    id: string;
+    loomaUid: string;
+    firstName: string;
+    lastName: string;
+    displayName: string;
+    bio: string;
+    avatarUrl: string | null;
+    username: string;
+    email: string;
+    emailVerified: boolean;
+    role: AppRole;
+    status: string;
+  };
+}
+
+/**
+ * Enforces independent Developer Platform authentication & RBAC.
+ * Strictly requires an RS256 OAuth 2.0 Bearer access token issued to `looma_developer_console`
+ * via the OAuth 2.0 + PKCE Consent Page — NEVER auto-authenticates from the Looma Auth session cookie.
+ */
+export async function requireDeveloperOAuthSession(
+  db: DatabaseClient,
+  config: AppConfig,
+  keys: SigningKeyService,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  requiredScope: 'developer:read' | 'developer:write' = 'developer:read'
+): Promise<DeveloperOAuthContext | null> {
+  const authHeader = request.headers.authorization;
+  if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+    reply.code(401).send({
+      error: 'developer_auth_required',
+      message: 'Sign in to Looma Developer Platform via OAuth 2.0 Consent to access developer APIs.',
+    });
+    return null;
+  }
+
+  const token = authHeader.slice(7).trim();
+  if (!token || token.startsWith('lm_ses_')) {
+    reply.code(401).send({
+      error: 'developer_auth_required',
+      message: 'A valid Developer Platform OAuth 2.0 access token is required.',
+    });
+    return null;
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = (await keys.verifyJwt(token)) as Record<string, unknown>;
+  } catch {
+    reply.code(401).send({
+      error: 'invalid_token',
+      message: 'Developer access token is invalid or expired. Please authorize again via Looma Auth.',
+    });
+    return null;
+  }
+
+  if (payload.token_use !== 'access' || payload.client_id !== DEVELOPER_CONSOLE_CLIENT_ID) {
+    reply.code(401).send({
+      error: 'invalid_token',
+      message: 'Access token was not issued for Looma Developer Platform.',
+    });
+    return null;
+  }
+
+  const tokenHash = hashOpaqueToken(token, config.tokenPepper);
+  const tokenRes = await db.query<{
+    id: string;
+    user_id: string;
+    scope: string;
+    expires_at: string;
+    revoked_at: string | null;
+    oauth_client_id: string;
+  }>(
+    `SELECT at.id, at.user_id, at.scope, at.expires_at, at.revoked_at, oc.client_id AS oauth_client_id
+     FROM access_tokens at
+     INNER JOIN oauth_clients oc ON oc.id = at.client_id
+     WHERE at.token_hash = $1
+     LIMIT 1`,
+    [tokenHash]
+  );
+
+  const tokenRow = tokenRes.rows[0];
+  if (
+    !tokenRow ||
+    tokenRow.revoked_at ||
+    tokenRow.oauth_client_id !== DEVELOPER_CONSOLE_CLIENT_ID ||
+    new Date(tokenRow.expires_at).getTime() <= Date.now()
+  ) {
+    reply.code(401).send({
+      error: 'token_revoked',
+      message: 'Developer session token has expired or been revoked. Please authorize again.',
+    });
+    return null;
+  }
+
+  const scopes = tokenRow.scope.split(/\s+/).filter(Boolean);
+  if (!scopes.includes(requiredScope)) {
+    reply.code(403).send({
+      error: 'insufficient_scope',
+      requiredScope,
+      message: `This action requires the "${requiredScope}" OAuth scope.`,
+    });
+    return null;
+  }
+
+  const userRes = await db.query<{
+    id: string;
+    looma_uid: string;
+    first_name: string;
+    last_name: string;
+    display_name: string;
+    bio: string;
+    avatar_url: string | null;
+    email_verified: boolean;
+    role: AppRole;
+    status: string;
+    primary_email: string | null;
+    current_username: string | null;
+  }>(
+    `SELECT u.id, u.looma_uid, u.first_name, u.last_name, u.display_name,
+            u.bio, u.avatar_url, u.email_verified, u.role, u.status,
+            (SELECT ue.email FROM user_emails ue WHERE ue.user_id = u.id AND ue.is_primary = TRUE LIMIT 1) AS primary_email,
+            (SELECT un.username FROM usernames un WHERE un.user_id = u.id AND un.is_current = TRUE LIMIT 1) AS current_username
+     FROM users u
+     WHERE u.id = $1
+     LIMIT 1`,
+    [tokenRow.user_id]
+  );
+
+  const user = userRes.rows[0];
+  if (!user || user.status !== 'active') {
+    reply.code(401).send({
+      error: 'account_inactive',
+      message: 'Your Looma identity account is not active.',
+    });
+    return null;
+  }
+
+  if (!canAccessDeveloperApp(user.role)) {
+    reply.code(403).send({
+      error: 'role_forbidden',
+      requiredRole: 'developer',
+      currentRole: user.role,
+      message: `Looma Developer Platform requires a Developer account.`,
+    });
+    return null;
+  }
+
+  return {
+    tokenId: tokenRow.id,
+    clientId: tokenRow.oauth_client_id,
+    scopes,
+    expiresAt: tokenRow.expires_at,
+    isAdminOverride: isAdminRole(user.role),
+    user: {
+      id: user.id,
+      loomaUid: user.looma_uid,
+      firstName: user.first_name,
+      lastName: user.last_name,
+      displayName: user.display_name,
+      bio: user.bio || '',
+      avatarUrl: user.avatar_url,
+      username: user.current_username || '',
+      email: user.primary_email || '',
+      emailVerified: user.email_verified,
+      role: user.role,
+      status: user.status,
+    },
+  };
 }

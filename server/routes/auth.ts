@@ -24,6 +24,8 @@ import {
 } from '../services/crypto.ts';
 import { getIdentityPolicies } from '../services/policies.ts';
 import { detectSuspiciousSignIn, recordAuditLog, recordSecurityEvent } from '../services/audit.ts';
+import { parseAvatarDataUri } from '../services/avatar.ts';
+import { resolveRequestOrigin, resolveWebAuthnContext } from '../services/origin.ts';
 import {
   clearSessionCookie,
   createUserSession,
@@ -58,6 +60,7 @@ const registerSchema = z.object({
     .or(z.literal('')),
   accountType: z.enum(['personal', 'business']).optional(),
   businessName: z.string().trim().max(120).optional(),
+  role: z.enum(['user', 'developer']).optional(),
 });
 
 const loginSchema = z.object({
@@ -85,13 +88,6 @@ const bootstrapAdminSchema = z.object({
   bootstrapSecret: z.string().optional(),
 });
 
-function getRequestOrigin(request: { headers: Record<string, unknown>; protocol: string }, fallback: string): string {
-  const host = (request.headers['x-forwarded-host'] || request.headers.host) as string | undefined;
-  const proto = ((request.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim()) || request.protocol || 'http';
-  if (!host) return fallback;
-  return `${proto}://${host}`;
-}
-
 export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): Promise<void> {
   const { db, config, cache, mailer } = deps;
 
@@ -104,6 +100,32 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
       cache: cache.backend,
       timestamp: new Date().toISOString(),
     };
+  });
+
+  // Public Avatar Endpoint (serves locally uploaded raster avatars for compact OIDC picture URLs)
+  app.get('/api/v1/avatars/:loomaUid', async (request, reply) => {
+    const { loomaUid } = request.params as { loomaUid: string };
+    if (!loomaUid || loomaUid.length > 64) {
+      return reply.code(404).send({ error: 'not_found' });
+    }
+    const res = await db.query<{ avatar_url: string | null }>(
+      `SELECT avatar_url FROM users WHERE looma_uid = $1 AND status = 'active' LIMIT 1`,
+      [loomaUid]
+    );
+    const avatar = res.rows[0]?.avatar_url;
+    if (!avatar || !avatar.startsWith('data:image/')) {
+      return reply.code(404).send({ error: 'not_found' });
+    }
+    const parsed = parseAvatarDataUri(avatar);
+    if (!parsed) {
+      return reply.code(404).send({ error: 'not_found' });
+    }
+    return reply
+      .code(200)
+      .header('Content-Type', parsed.mimeType)
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Cache-Control', 'public, max-age=300')
+      .send(parsed.buffer);
   });
 
   app.get('/api/v1/bootstrap/status', async () => {
@@ -330,12 +352,13 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
     const userAgent = request.headers['user-agent'] || 'Unknown';
     const accountType = parsed.data.accountType || 'personal';
     const businessName = accountType === 'business' ? parsed.data.businessName || null : null;
+    const assignedRole = parsed.data.role === 'developer' ? 'developer' : 'user';
 
     await db.withTransaction(async (tx) => {
       await tx.query(
         `INSERT INTO users
            (id, looma_uid, first_name, last_name, display_name, date_of_birth, status, role, account_type, business_name, email_verified)
-         VALUES ($1, $2, $3, $4, $5, $6, 'active', 'member', $7, $8, FALSE)`,
+         VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, FALSE)`,
         [
           userId,
           loomaUid,
@@ -343,6 +366,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
           parsed.data.lastName,
           displayName,
           parsed.data.dateOfBirth || null,
+          assignedRole,
           accountType,
           businessName,
         ]
@@ -379,11 +403,11 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
         severity: 'info',
         ipAddress,
         userAgent,
-        metadata: { loomaUid, accountType },
+        metadata: { loomaUid, accountType, role: assignedRole },
       });
     });
 
-    const origin = getRequestOrigin(request, config.issuerUrl);
+    const origin = resolveRequestOrigin(request, config.issuerUrl);
     const verifyUrl = `${origin}/verify-email?token=${encodeURIComponent(verifyToken)}`;
     await mailer.send({
       to: parsed.data.email,
@@ -412,7 +436,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
         username: parsed.data.username,
         email: parsed.data.email,
         emailVerified: false,
-        role: 'member',
+        role: assignedRole,
         accountType,
         businessName,
       },
@@ -774,13 +798,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
   // WebAuthn Passkey Sign-In (Options)
   app.post('/api/v1/auth/passkeys/login/options', async (request, reply) => {
     const body = (request.body || {}) as { identifier?: string };
-    const rpID = (() => {
-      try {
-        return new URL(getRequestOrigin(request, config.issuerUrl)).hostname;
-      } catch {
-        return config.webauthnRpId;
-      }
-    })();
+    const { rpID } = resolveWebAuthnContext(request, config.issuerUrl, config.webauthnRpId);
 
     let allowCredentials: Array<{ id: string; transports?: AuthenticatorTransport[] }> | undefined;
 
@@ -850,12 +868,12 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
       return reply.code(401).send({ error: 'passkey_not_found', message: 'Passkey not recognized or account inactive.' });
     }
 
-    const origin = getRequestOrigin(request, config.issuerUrl);
+    const { expectedOrigins } = resolveWebAuthnContext(request, config.issuerUrl, config.webauthnRpId);
     try {
       const verification = await verifyAuthenticationResponse({
         response: body.response as never,
         expectedChallenge: challenge,
-        expectedOrigin: origin,
+        expectedOrigin: expectedOrigins,
         expectedRPID: rpID,
         credential: {
           id: passkey.credential_id,
@@ -1003,7 +1021,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
         userAgent: request.headers['user-agent'] || 'Unknown',
       });
 
-      const origin = getRequestOrigin(request, config.issuerUrl);
+      const origin = resolveRequestOrigin(request, config.issuerUrl);
       const resetUrl = `${origin}/recovery?token=${encodeURIComponent(rawToken)}`;
       await mailer.send({
         to: target.email,

@@ -524,7 +524,7 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
     return (
       <div className="space-y-6">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A]">Security Center</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A]">Security Overview</h1>
           <p className="text-sm text-slate-600 mt-1">
             Review authentication safeguards, active devices, and suspicious event alerts across your Looma account.
           </p>
@@ -532,7 +532,7 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
         {alertBanner}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
             <p className="text-xs text-slate-500">Two-Step Verification</p>
             <p className={`text-lg font-semibold mt-1 ${m?.mfaEnabled ? 'text-emerald-700' : 'text-amber-700'}`}>
               {m?.mfaEnabled ? 'Enabled' : 'Not Configured'}
@@ -541,21 +541,21 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
               {m?.remainingRecoveryCodes ?? 0} recovery codes remaining
             </p>
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
             <p className="text-xs text-slate-500">Registered Passkeys</p>
             <p className="text-lg font-semibold text-[#0F172A] mt-1 tabular-nums">
               {m?.passkeyCount ?? 0}
             </p>
             <p className="text-xs text-slate-500 mt-1">FIDO2 / WebAuthn credentials</p>
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
             <p className="text-xs text-slate-500">Active Sessions</p>
             <p className="text-lg font-semibold text-[#0F172A] mt-1 tabular-nums">
               {m?.activeSessions ?? 0}
             </p>
             <p className="text-xs text-slate-500 mt-1">Signed-in browsers &amp; devices</p>
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
             <p className="text-xs text-slate-500">Suspicious Alerts</p>
             <p className={`text-lg font-semibold mt-1 tabular-nums ${(m?.unacknowledgedAlerts ?? 0) > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
               {m?.unacknowledgedAlerts ?? 0}
@@ -565,8 +565,8 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
-          <div className="p-5 flex items-center justify-between gap-4">
-            <div>
+          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+            <div className="min-w-0">
               <h2 className="text-sm font-semibold text-[#0F172A]">Password Protection (Argon2id)</h2>
               <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
                 Last updated: {formatTimestamp(m?.passwordChangedAt)}
@@ -575,14 +575,14 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
             <button
               type="button"
               onClick={() => onSelectSection('password')}
-              className="px-3.5 py-2 text-xs font-medium text-[#0F172A] bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium text-[#0F172A] bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap self-start sm:self-center shrink-0 cursor-pointer"
             >
               Change Password
             </button>
           </div>
 
-          <div className="p-5 flex items-center justify-between gap-4">
-            <div>
+          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+            <div className="min-w-0">
               <h2 className="text-sm font-semibold text-[#0F172A]">Two-Step Verification &amp; Recovery Codes</h2>
               <p className="text-xs text-slate-600 mt-0.5">
                 {m?.mfaEnabled
@@ -593,14 +593,14 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
             <button
               type="button"
               onClick={() => onSelectSection('mfa')}
-              className="px-3.5 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg whitespace-nowrap cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg whitespace-nowrap self-start sm:self-center shrink-0 cursor-pointer"
             >
               Manage 2-Step
             </button>
           </div>
 
-          <div className="p-5 flex items-center justify-between gap-4">
-            <div>
+          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+            <div className="min-w-0">
               <h2 className="text-sm font-semibold text-[#0F172A]">Devices &amp; Active Sessions</h2>
               <p className="text-xs text-slate-600 mt-0.5">
                 Inspect all active device sessions and remotely sign out unrecognized browsers.
@@ -609,14 +609,14 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
             <button
               type="button"
               onClick={() => onSelectSection('sessions')}
-              className="px-3.5 py-2 text-xs font-medium text-[#0F172A] bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium text-[#0F172A] bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap self-start sm:self-center shrink-0 cursor-pointer"
             >
               Review Devices
             </button>
           </div>
 
-          <div className="p-5 flex items-center justify-between gap-4">
-            <div>
+          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+            <div className="min-w-0">
               <h2 className="text-sm font-semibold text-[#0F172A]">Security Activity &amp; Audit Events</h2>
               <p className="text-xs text-slate-600 mt-0.5">
                 View login history, OAuth authorizations, and suspicious access alerts.
@@ -625,7 +625,7 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
             <button
               type="button"
               onClick={() => onSelectSection('activity')}
-              className="px-3.5 py-2 text-xs font-medium text-[#0F172A] bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium text-[#0F172A] bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap self-start sm:self-center shrink-0 cursor-pointer"
             >
               View Activity
             </button>
@@ -647,9 +647,9 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
         </div>
         {alertBanner}
 
-        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          <div className="flex items-start justify-between gap-4">
-            <div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
+            <div className="min-w-0">
               <h2 className="text-base font-semibold text-[#0F172A]">Authenticator App (TOTP)</h2>
               <p className="text-sm text-slate-600 mt-1">
                 {activeTotp
@@ -662,7 +662,7 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={startTotpEnrollment}
-                className="px-4 py-2 text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg whitespace-nowrap cursor-pointer"
+                className="px-4 py-2 text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg whitespace-nowrap self-start shrink-0 cursor-pointer"
               >
                 Set Up Authenticator
               </button>
@@ -802,8 +802,8 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
         </div>
         {alertBanner}
 
-        <form onSubmit={registerPasskey} className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row gap-3 sm:items-end">
-          <div className="flex-1">
+        <form onSubmit={registerPasskey} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 flex flex-col sm:flex-row gap-3 sm:items-end">
+          <div className="flex-1 min-w-0">
             <label htmlFor="passkey-name" className="block text-xs font-medium text-slate-700 mb-1.5">
               Passkey label
             </label>
@@ -826,13 +826,13 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
           </button>
         </form>
 
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
           {passkeys.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
               No passkeys registered yet. Register a platform biometric key or hardware FIDO2 key above.
             </div>
           ) : (
-            <table className="w-full text-left border-collapse text-sm">
+            <table className="w-full min-w-[540px] text-left border-collapse text-sm">
               <thead className="bg-[#F4F6F8] border-b border-slate-200 text-xs text-slate-600">
                 <tr>
                   <th className="py-3 px-4 font-medium">Passkey</th>
@@ -846,12 +846,12 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
                 {passkeys.map((pk) => (
                   <tr key={pk.id} className="hover:bg-slate-50/70">
                     <td className="py-3 px-4 font-medium text-[#0F172A]">{pk.name}</td>
-                    <td className="py-3 px-4 text-slate-600">
+                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                       {pk.device_type} {pk.backed_up ? '· Synced' : ''}
                     </td>
-                    <td className="py-3 px-4 text-slate-600 tabular-nums">{formatTimestamp(pk.created_at)}</td>
-                    <td className="py-3 px-4 text-slate-600 tabular-nums">{formatTimestamp(pk.last_used_at)}</td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-slate-600 tabular-nums whitespace-nowrap">{formatTimestamp(pk.created_at)}</td>
+                    <td className="py-3 px-4 text-slate-600 tabular-nums whitespace-nowrap">{formatTimestamp(pk.last_used_at)}</td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => removePasskey(pk.id)}
@@ -943,7 +943,7 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {!rm.is_verified && (
                     <>
                       <input
@@ -993,7 +993,7 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
               Manage signed-in browsers and remotely revoke access on any device.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={busy}
@@ -1019,20 +1019,20 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
             <div className="p-8 text-center text-sm text-slate-500">No active sessions found.</div>
           ) : (
             sessions.map((s) => (
-              <div key={s.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
+              <div key={s.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+                <div className="flex items-start gap-3 min-w-0">
                   <Laptop className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-sm font-semibold text-[#0F172A]">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#0F172A] break-words">
                       {s.device_name || 'Web Session'}
                       {s.isCurrent && (
-                        <span className="ml-2 text-xs font-medium text-[#1D4ED8]">· Current Session</span>
+                        <span className="ml-2 text-xs font-medium text-[#1D4ED8] whitespace-nowrap">· Current Session</span>
                       )}
                       {s.is_suspicious && (
-                        <span className="ml-2 text-xs font-medium text-red-700">· Flagged Unrecognized</span>
+                        <span className="ml-2 text-xs font-medium text-red-700 whitespace-nowrap">· Flagged Unrecognized</span>
                       )}
                     </p>
-                    <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+                    <p className="text-xs text-slate-600 mt-0.5 tabular-nums break-words">
                       <span className="font-mono">{s.ip_address}</span> · {s.location_hint || 'Network'} · Last active{' '}
                       {formatTimestamp(s.last_active_at)}
                     </p>
@@ -1042,7 +1042,7 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => revokeSession(s.id)}
-                  className="px-3 py-1.5 text-xs font-medium text-red-700 border border-red-200 hover:bg-red-50 rounded-lg whitespace-nowrap self-start sm:self-center cursor-pointer"
+                  className="px-3 py-1.5 text-xs font-medium text-red-700 border border-red-200 hover:bg-red-50 rounded-lg whitespace-nowrap self-start sm:self-center shrink-0 cursor-pointer"
                 >
                   {s.isCurrent ? 'Sign Out' : 'Remote Sign-Out'}
                 </button>
@@ -1057,39 +1057,30 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
   if (section === 'applications') {
     return (
       <div className="space-y-6">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A]">Connected Applications</h1>
-            <p className="text-sm text-slate-600 mt-1">
-              Looma ecosystem apps and third-party services currently authorized via OAuth 2.0 / OIDC.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => navigate('/developer')}
-            className="px-3.5 py-2 text-xs font-medium text-[#0F172A] bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
-          >
-            Test SSO Flow
-          </button>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A]">Connected Applications</h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Looma ecosystem apps and third-party services currently authorized via OAuth 2.0 / OIDC.
+          </p>
         </div>
         {alertBanner}
 
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
           {apps.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
-              No applications are currently connected to your Looma identity. Authorize an app via the Developer Platform SSO tester to inspect active grants here.
+              No applications are currently connected to your Looma identity. When you authorize an application with Looma Auth, active access grants will appear here.
             </div>
           ) : (
             apps.map((app) => (
-              <div key={app.grant_id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
+              <div key={app.grant_id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+                <div className="min-w-0">
                   <p className="text-sm font-semibold text-[#0F172A]">
                     {app.name}{' '}
                     <span className="text-xs font-normal text-slate-500">
                       · {app.client_type === 'first_party' ? 'Official Looma App' : 'Third-Party App'}
                     </span>
                   </p>
-                  <p className="text-xs text-slate-600 mt-1 font-mono">
+                  <p className="text-xs text-slate-600 mt-1 font-mono break-words">
                     Scopes: {Array.isArray(app.scopes) ? app.scopes.join(', ') : ''}
                   </p>
                   <p className="text-xs text-slate-500 mt-1 tabular-nums">
@@ -1101,7 +1092,7 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => revokeApplication(app.client_row_id, app.name)}
-                  className="px-3.5 py-1.5 text-xs font-medium text-red-700 border border-red-200 hover:bg-red-50 rounded-lg whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-1.5 text-xs font-medium text-red-700 border border-red-200 hover:bg-red-50 rounded-lg whitespace-nowrap self-start sm:self-center shrink-0 cursor-pointer"
                 >
                   Revoke Access
                 </button>
@@ -1163,20 +1154,27 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
   }
 
   if (section === 'activity') {
+    const getSeverityClass = (severity: string) =>
+      severity === 'critical' || severity === 'high'
+        ? 'text-red-700'
+        : severity === 'warning'
+        ? 'text-amber-700'
+        : 'text-slate-600';
+
     return (
-      <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A]">Account Activity</h1>
+      <div className="space-y-5 sm:space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[#0F172A]">Account Activity</h1>
             <p className="text-sm text-slate-600 mt-1">
               Complete login history, security alerts, and authentication audit trail for your identity.
             </p>
           </div>
-          <div className="inline-flex p-1 bg-slate-100 rounded-lg self-start">
+          <div className="grid grid-cols-2 sm:inline-flex p-1 bg-slate-100 rounded-lg w-full sm:w-auto shrink-0">
             <button
               type="button"
               onClick={() => setActivityFilter('all')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+              className={`px-3 py-2 sm:py-1.5 text-xs font-medium rounded-md text-center whitespace-nowrap cursor-pointer transition-colors ${
                 activityFilter === 'all' ? 'bg-white text-[#0F172A] shadow-xs' : 'text-slate-600'
               }`}
             >
@@ -1185,7 +1183,7 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
             <button
               type="button"
               onClick={() => setActivityFilter('suspicious')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+              className={`px-3 py-2 sm:py-1.5 text-xs font-medium rounded-md text-center whitespace-nowrap cursor-pointer transition-colors ${
                 activityFilter === 'suspicious' ? 'bg-white text-[#0F172A] shadow-xs' : 'text-slate-600'
               }`}
             >
@@ -1195,64 +1193,105 @@ export const SecurityCenterSections: React.FC<SecurityCenterSectionsProps> = ({
         </div>
         {alertBanner}
 
-        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           {events.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
               No matching security events recorded.
             </div>
           ) : (
-            <table className="w-full text-left border-collapse text-sm">
-              <thead className="bg-[#F4F6F8] border-b border-slate-200 text-xs text-slate-600">
-                <tr>
-                  <th className="py-3 px-4 font-medium">Event</th>
-                  <th className="py-3 px-4 font-medium">Severity</th>
-                  <th className="py-3 px-4 font-medium">IP Address</th>
-                  <th className="py-3 px-4 font-medium">Timestamp</th>
-                  <th className="py-3 px-4 font-medium text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
+            <>
+              {/* Mobile stacked card list (< md) */}
+              <div className="md:hidden divide-y divide-slate-200">
                 {events.map((ev) => (
-                  <tr key={ev.id} className="hover:bg-slate-50/70">
-                    <td className="py-3 px-4 font-medium text-[#0F172A]">
-                      {formatEventLabel(ev.event_type)}
-                    </td>
-                    <td className="py-3 px-4">
-                      <span
-                        className={`text-xs font-medium ${
-                          ev.severity === 'critical' || ev.severity === 'high'
-                            ? 'text-red-700'
-                            : ev.severity === 'warning'
-                            ? 'text-amber-700'
-                            : 'text-slate-600'
-                        }`}
-                      >
+                  <div key={ev.id} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="text-sm font-medium text-[#0F172A] leading-snug break-words min-w-0">
+                        {formatEventLabel(ev.event_type)}
+                      </p>
+                      <span className={`text-xs font-medium whitespace-nowrap shrink-0 ${getSeverityClass(ev.severity)}`}>
                         {ev.severity.charAt(0).toUpperCase() + ev.severity.slice(1)}
                       </span>
-                    </td>
-                    <td className="py-3 px-4 font-mono text-xs text-slate-600">{ev.ip_address}</td>
-                    <td className="py-3 px-4 text-xs text-slate-600 tabular-nums">
-                      {formatTimestamp(ev.created_at)}
-                    </td>
-                    <td className="py-3 px-4 text-right">
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-1 text-xs text-slate-600">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="text-slate-400 shrink-0">IP Address</span>
+                        <span className="font-mono text-slate-700 truncate">{ev.ip_address}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="text-slate-400 shrink-0">Timestamp</span>
+                        <span className="tabular-nums text-slate-700 text-right">{formatTimestamp(ev.created_at)}</span>
+                      </div>
+                    </div>
+
+                    <div className="pt-1 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-400">Status</span>
                       {ev.is_suspicious && !ev.acknowledged_at ? (
                         <button
                           type="button"
                           onClick={() => acknowledgeEvent(ev.id)}
-                          className="text-xs font-medium text-[#1D4ED8] hover:underline cursor-pointer"
+                          className="px-3 py-1.5 min-h-[36px] text-xs font-medium text-[#1D4ED8] bg-[#1D4ED8]/10 hover:bg-[#1D4ED8]/15 rounded-lg cursor-pointer"
                         >
                           Acknowledge Alert
                         </button>
                       ) : (
-                        <span className="text-xs text-slate-500">
+                        <span className="text-xs font-medium text-slate-500">
                           {ev.acknowledged_at ? 'Reviewed' : 'Recorded'}
                         </span>
                       )}
-                    </td>
-                  </tr>
+                    </div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+
+              {/* Desktop table (>= md) */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead className="bg-[#F4F6F8] border-b border-slate-200 text-xs text-slate-600">
+                    <tr>
+                      <th className="py-3 px-4 font-medium">Event</th>
+                      <th className="py-3 px-4 font-medium">Severity</th>
+                      <th className="py-3 px-4 font-medium">IP Address</th>
+                      <th className="py-3 px-4 font-medium">Timestamp</th>
+                      <th className="py-3 px-4 font-medium text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {events.map((ev) => (
+                      <tr key={ev.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-medium text-[#0F172A]">
+                          {formatEventLabel(ev.event_type)}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className={`text-xs font-medium ${getSeverityClass(ev.severity)}`}>
+                            {ev.severity.charAt(0).toUpperCase() + ev.severity.slice(1)}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">{ev.ip_address}</td>
+                        <td className="py-3 px-4 text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                          {formatTimestamp(ev.created_at)}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          {ev.is_suspicious && !ev.acknowledged_at ? (
+                            <button
+                              type="button"
+                              onClick={() => acknowledgeEvent(ev.id)}
+                              className="text-xs font-medium text-[#1D4ED8] hover:underline cursor-pointer"
+                            >
+                              Acknowledge Alert
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-500">
+                              {ev.acknowledged_at ? 'Reviewed' : 'Recorded'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       </div>

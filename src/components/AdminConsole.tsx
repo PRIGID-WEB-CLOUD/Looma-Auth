@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, KeyRound, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { apiRequest, formatEventLabel, formatTimestamp, type ApiError } from '../lib/api';
+import { APP_ROLES, formatRoleLabel, getRoleAccessSummary, type AppRole } from '../lib/roles';
+import { UserAvatar } from './LoomaBrand';
 import { WorkspaceShell, type NavItem } from './WorkspaceShell';
 
 const ADMIN_NAV: NavItem[] = [
@@ -31,15 +33,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
 
   const [userSearch, setUserSearch] = useState('');
   const [userStatusFilter, setUserStatusFilter] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('');
+  const [roleEditValue, setRoleEditValue] = useState<AppRole>('user');
   const [users, setUsers] = useState<
     Array<{
       id: string;
       looma_uid: string;
       display_name: string;
+      avatar_url: string | null;
       primary_email: string;
       current_username: string;
       status: string;
-      role: string;
+      role: AppRole;
       active_sessions: number;
       mfa_count: number;
       legacy_firebase_uid: string | null;
@@ -144,12 +149,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
       const params = new URLSearchParams();
       if (userSearch.trim()) params.set('q', userSearch.trim());
       if (userStatusFilter) params.set('status', userStatusFilter);
+      if (userRoleFilter) params.set('role', userRoleFilter);
       const res = await apiRequest<{ users: typeof users }>(`/api/v1/admin/users?${params.toString()}`);
       setUsers(res.users);
     } catch (err) {
       setError((err as ApiError).message);
     }
-  }, [userSearch, userStatusFilter]);
+  }, [userSearch, userStatusFilter, userRoleFilter]);
 
   const loadEvents = useCallback(async () => {
     try {
@@ -234,8 +240,31 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
     try {
       const res = await apiRequest<Record<string, unknown>>(`/api/v1/admin/users/${id}`);
       setSelectedUserDetail(res);
+      const inspectedRole = (res.user as { role?: AppRole } | undefined)?.role;
+      if (inspectedRole) setRoleEditValue(inspectedRole);
     } catch (err) {
       setError((err as ApiError).message);
+    }
+  }
+
+  async function updateUserRole(id: string, role: AppRole) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/api/v1/admin/users/${id}/role`, {
+        method: 'PATCH',
+        body: { role, reason: `Role assigned to ${role} via Administration Console` },
+      });
+      setNotice(`Account role updated to ${formatRoleLabel(role)}.`);
+      await Promise.all([loadUsers(), loadOverview()]);
+      if ((selectedUserDetail?.user as { id?: string } | undefined)?.id === id) {
+        await inspectUser(id);
+      }
+    } catch (err) {
+      setError((err as ApiError).message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -545,7 +574,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
                 </div>
                 <div className="divide-y divide-slate-200">
                   {events.slice(0, 5).map((ev) => (
-                    <div key={ev.id} className="px-5 py-3 flex items-center justify-between gap-3">
+                    <div key={ev.id} className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-3">
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-[#0F172A] truncate">
                           {formatEventLabel(ev.event_type)}
@@ -577,7 +606,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
                   Search identities, review status, suspend or restore accounts, and revoke active sessions. Passwords and hashes are never accessible.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
                 <div className="relative">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -586,24 +615,36 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
                     value={userSearch}
                     onChange={(e) => setUserSearch(e.target.value)}
                     placeholder="Search UID, email, username..."
-                    className="pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white w-56"
+                    className="pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white w-full sm:w-56"
                   />
                 </div>
                 <select
                   aria-label="Filter account status"
                   value={userStatusFilter}
                   onChange={(e) => setUserStatusFilter(e.target.value)}
-                  className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white w-full sm:w-auto"
                 >
                   <option value="">All Statuses</option>
                   <option value="active">Active</option>
                   <option value="suspended">Suspended</option>
                   <option value="migration_pending">Migration Pending</option>
                 </select>
+                <select
+                  aria-label="Filter account role"
+                  value={userRoleFilter}
+                  onChange={(e) => setUserRoleFilter(e.target.value)}
+                  className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white w-full sm:w-auto"
+                >
+                  <option value="">All Roles</option>
+                  <option value="user">User</option>
+                  <option value="developer">Developer</option>
+                  <option value="admin">Administrator</option>
+                  <option value="super_admin">Super Administrator</option>
+                </select>
                 <button
                   type="button"
                   onClick={loadUsers}
-                  className="px-3 py-2 text-xs font-medium text-white bg-[#0F172A] rounded-lg cursor-pointer"
+                  className="px-3 py-2 text-xs font-medium text-white bg-[#0F172A] rounded-lg whitespace-nowrap cursor-pointer"
                 >
                   Filter
                 </button>
@@ -611,7 +652,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
+              <table className="w-full min-w-[680px] text-left border-collapse text-sm">
                 <thead className="bg-[#F4F6F8] border-b border-slate-200 text-xs text-slate-600">
                   <tr>
                     <th className="py-3 px-4 font-medium">Identity</th>
@@ -625,10 +666,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
                   {users.map((u) => (
                     <tr key={u.id} className="hover:bg-slate-50/70">
                       <td className="py-3 px-4">
-                        <p className="font-medium text-[#0F172A]">{u.display_name}</p>
-                        <p className="text-xs text-slate-500 font-mono">
-                          {u.primary_email} · @{u.current_username}
-                        </p>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <UserAvatar name={u.display_name} avatarUrl={u.avatar_url} size="sm" />
+                          <div className="min-w-0">
+                            <p className="font-medium text-[#0F172A] truncate">{u.display_name}</p>
+                            <p className="text-xs text-slate-500 font-mono truncate">
+                              {u.primary_email} · @{u.current_username}
+                            </p>
+                          </div>
+                        </div>
                       </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-700">{u.looma_uid}</td>
                       <td className="py-3 px-4 text-xs">
@@ -643,7 +689,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
                         >
                           {u.status}
                         </span>{' '}
-                        · <span className="font-mono text-slate-600">{u.role}</span>
+                        · <span className="font-medium text-slate-700">{formatRoleLabel(u.role)}</span>
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600 tabular-nums">
                         {u.active_sessions} active · {u.mfa_count > 0 ? 'MFA On' : 'No MFA'}
@@ -690,38 +736,77 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
               </table>
             </div>
 
-            {selectedUserDetail && (
-              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-[#0F172A]">
-                    Account Inspection (Credential Hashes Redacted by Architecture)
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedUserDetail(null)}
-                    className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
-                  >
-                    Close
-                  </button>
+            {selectedUserDetail && (() => {
+              const inspectedUser = selectedUserDetail.user as
+                | { id: string; display_name: string; looma_uid: string; role: AppRole }
+                | undefined;
+              return (
+                <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4 min-w-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <h2 className="text-sm font-semibold text-[#0F172A]">
+                      Account Inspection (Credential Hashes Redacted by Architecture)
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedUserDetail(null)}
+                      className="text-xs text-slate-500 hover:text-slate-900 shrink-0 cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  {inspectedUser && (
+                    <div className="p-4 rounded-lg bg-[#F4F6F8] border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <p className="text-xs font-semibold text-[#0F172A]">Application Role Assignment</p>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          Current access: {getRoleAccessSummary(inspectedUser.role)}
+                        </p>
+                      </div>
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
+                        <select
+                          aria-label="Assign account role"
+                          value={roleEditValue}
+                          onChange={(e) => setRoleEditValue(e.target.value as AppRole)}
+                          className="px-3 py-2 sm:py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                        >
+                          {APP_ROLES.map((r) => (
+                            <option key={r} value={r}>
+                              {formatRoleLabel(r)} ({r})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={busy || roleEditValue === inspectedUser.role}
+                          onClick={() => updateUserRole(inspectedUser.id, roleEditValue)}
+                          className="px-3.5 py-2 sm:py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-45 rounded-lg whitespace-nowrap cursor-pointer"
+                        >
+                          Update Role
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <pre className="p-4 bg-[#F4F6F8] border border-slate-200 rounded-lg text-xs font-mono overflow-x-auto max-h-80">
+                    {JSON.stringify(selectedUserDetail, null, 2)}
+                  </pre>
                 </div>
-                <pre className="p-4 bg-[#F4F6F8] border border-slate-200 rounded-lg text-xs font-mono overflow-x-auto max-h-80">
-                  {JSON.stringify(selectedUserDetail, null, 2)}
-                </pre>
-              </div>
-            )}
+              );
+            })()}
           </>
         )}
 
         {activeTab === 'events' && (
           <>
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A]">Security Events</h1>
                 <p className="text-sm text-slate-600 mt-1">
                   Investigate login failures, account lockouts, refresh token reuse alerts, and OAuth authorizations.
                 </p>
               </div>
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 shrink-0 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={onlySuspicious}
@@ -732,7 +817,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
+              <table className="w-full min-w-[640px] text-left border-collapse text-sm">
                 <thead className="bg-[#F4F6F8] border-b border-slate-200 text-xs text-slate-600">
                   <tr>
                     <th className="py-3 px-4 font-medium">Event</th>
@@ -789,7 +874,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
+              <table className="w-full min-w-[680px] text-left border-collapse text-sm">
                 <thead className="bg-[#F4F6F8] border-b border-slate-200 text-xs text-slate-600">
                   <tr>
                     <th className="py-3 px-4 font-medium">Application</th>
@@ -875,7 +960,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
               {grants.length === 0 ? (
                 <div className="p-8 text-center text-sm text-slate-500">No application grants recorded yet.</div>
               ) : (
-                <table className="w-full text-left border-collapse text-sm">
+                <table className="w-full min-w-[640px] text-left border-collapse text-sm">
                   <thead className="bg-[#F4F6F8] border-b border-slate-200 text-xs text-slate-600">
                     <tr>
                       <th className="py-3 px-4 font-medium">User</th>
@@ -938,7 +1023,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
               </p>
             </div>
 
-            <form onSubmit={savePolicies} className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <form onSubmit={savePolicies} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div>
                   <label htmlFor="pol-attempts" className="block text-xs font-medium text-slate-700 mb-1.5">
@@ -1052,8 +1137,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
               </button>
             </form>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-              <div className="flex items-center justify-between gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
                 <div>
                   <h2 className="text-base font-semibold text-[#0F172A]">OIDC RS256 Signing Keys (JWKS)</h2>
                   <p className="text-xs text-slate-600 mt-0.5">
@@ -1064,7 +1149,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
                   type="button"
                   disabled={busy}
                   onClick={rotateSigningKeys}
-                  className="px-3.5 py-2 text-xs font-medium text-white bg-[#0F172A] hover:bg-slate-800 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-2 text-xs font-medium text-white bg-[#0F172A] hover:bg-slate-800 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
                 >
                   <KeyRound className="w-3.5 h-3.5" />
                   <span>Rotate RS256 Key</span>
@@ -1072,8 +1157,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
               </div>
               <div className="divide-y divide-slate-200 text-xs">
                 {signingKeys.map((k) => (
-                  <div key={k.kid} className="py-2.5 flex items-center justify-between">
-                    <span className="font-mono text-[#0F172A]">{k.kid}</span>
+                  <div key={k.kid} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-3">
+                    <span className="font-mono text-[#0F172A] break-all">{k.kid}</span>
                     <span className="text-slate-600 tabular-nums">
                       {k.algorithm} · <strong className={k.status === 'active' ? 'text-emerald-700' : 'text-slate-500'}>{k.status}</strong> · Created {formatTimestamp(k.created_at)}
                     </span>
@@ -1086,7 +1171,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
 
         {activeTab === 'audit' && (
           <>
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A]">
                   Immutable Administrative Audit Logs
@@ -1095,8 +1180,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
                   Every administrative mutation is SHA-256 hash-chained to its predecessor for tamper-evident compliance.
                 </p>
               </div>
-              <div className="flex items-center gap-2 text-xs font-medium text-emerald-700">
-                <ShieldCheck className="w-4 h-4" />
+              <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 shrink-0">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
                 <span>
                   {auditChain.valid
                     ? `Chain Verified (${auditChain.totalRecords} records)`
@@ -1106,7 +1191,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
+              <table className="w-full min-w-[680px] text-left border-collapse text-sm">
                 <thead className="bg-[#F4F6F8] border-b border-slate-200 text-xs text-slate-600">
                   <tr>
                     <th className="py-3 px-4 font-medium">Action</th>
@@ -1154,7 +1239,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ navigate }) => {
               </p>
             </div>
 
-            <form onSubmit={importLegacyUser} className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 max-w-2xl">
+            <form onSubmit={importLegacyUser} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4 max-w-2xl">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="mig-uid" className="block text-xs font-medium text-slate-700 mb-1.5">

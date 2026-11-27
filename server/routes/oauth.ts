@@ -12,7 +12,20 @@ import {
   verifyPkceS256,
 } from '../services/crypto.ts';
 import { recordSecurityEvent } from '../services/audit.ts';
-import { getClientIp, requireAuthenticatedSession } from '../services/sessions.ts';
+import { resolvePublicPictureClaim } from '../services/avatar.ts';
+import { resolveRequestOrigin } from '../services/origin.ts';
+import {
+  type AppRole,
+  DEVELOPER_CONSOLE_CLIENT_ID,
+  canAccessDeveloperApp,
+  getRoleDisplayLabel,
+  isAdminRole,
+} from '../services/roles.ts';
+import {
+  getClientIp,
+  requireAuthenticatedSession,
+  resolveSession,
+} from '../services/sessions.ts';
 
 export interface OAuthRouteDeps {
   db: DatabaseClient;
@@ -31,33 +44,165 @@ export const SUPPORTED_SCOPES = [
   'messenger:sync',
   'ads:campaigns',
   'commerce:orders',
+  'developer:read',
+  'developer:write',
 ] as const;
 
-export const SCOPE_DESCRIPTIONS: Record<string, string> = {
-  openid: 'Verify your permanent Looma identity identifier (Looma UID)',
-  profile: 'Read your display name, username, and profile picture',
-  email: 'Read your primary verified email address',
-  offline_access: 'Maintain signed-in access using rotating refresh tokens',
-  'business:read': 'Read your business account designation and organization name',
-  'social:read': 'Read Looma Social profile and membership context',
-  'social:write': 'Publish content and interact in Looma Social',
-  'messenger:sync': 'Synchronize encrypted sessions in Looma Messenger',
-  'ads:campaigns': 'Manage Looma Ads campaigns and advertiser permissions',
-  'commerce:orders': 'Access Looma Commerce storefront and order permissions',
+export interface ScopeMetadata {
+  title: string;
+  description: string;
+  category: 'identity' | 'session' | 'ecosystem' | 'developer';
+  sensitivity: 'standard' | 'elevated';
+  required: boolean;
+}
+
+export const SCOPE_METADATA: Record<string, ScopeMetadata> = {
+  openid: {
+    title: 'Verify your identity',
+    description: 'Confirm who you are using your Looma account.',
+    category: 'identity',
+    sensitivity: 'standard',
+    required: true,
+  },
+  profile: {
+    title: 'Profile information',
+    description: 'See your display name, username, and profile picture.',
+    category: 'identity',
+    sensitivity: 'standard',
+    required: false,
+  },
+  email: {
+    title: 'Email address',
+    description: 'See your primary email address.',
+    category: 'identity',
+    sensitivity: 'standard',
+    required: false,
+  },
+  offline_access: {
+    title: 'Stay signed in',
+    description: 'Keep you signed in to this application until you sign out.',
+    category: 'session',
+    sensitivity: 'standard',
+    required: false,
+  },
+  'business:read': {
+    title: 'Business profile',
+    description: 'See your organization name and business account type.',
+    category: 'identity',
+    sensitivity: 'standard',
+    required: false,
+  },
+  'social:read': {
+    title: 'View Looma Social profile',
+    description: 'See your Looma Social profile details.',
+    category: 'ecosystem',
+    sensitivity: 'standard',
+    required: false,
+  },
+  'social:write': {
+    title: 'Post to Looma Social',
+    description: 'Publish posts and interact on your behalf in Looma Social.',
+    category: 'ecosystem',
+    sensitivity: 'elevated',
+    required: false,
+  },
+  'messenger:sync': {
+    title: 'Sync Looma Messenger',
+    description: 'Keep your Looma Messenger conversations synced across devices.',
+    category: 'ecosystem',
+    sensitivity: 'elevated',
+    required: false,
+  },
+  'ads:campaigns': {
+    title: 'Manage Looma Ads',
+    description: 'View and manage your Looma Ads campaigns.',
+    category: 'ecosystem',
+    sensitivity: 'elevated',
+    required: false,
+  },
+  'commerce:orders': {
+    title: 'Access Looma Commerce',
+    description: 'View and manage your Looma Commerce store and orders.',
+    category: 'ecosystem',
+    sensitivity: 'elevated',
+    required: false,
+  },
+  'developer:read': {
+    title: 'View developer applications',
+    description: 'View your registered applications, settings, and activity logs.',
+    category: 'developer',
+    sensitivity: 'elevated',
+    required: true,
+  },
+  'developer:write': {
+    title: 'Manage developer applications',
+    description: 'Create, edit, rotate credentials for, or delete your registered applications.',
+    category: 'developer',
+    sensitivity: 'elevated',
+    required: false,
+  },
 };
+
+export const SCOPE_DESCRIPTIONS: Record<string, string> = Object.fromEntries(
+  Object.entries(SCOPE_METADATA).map(([key, meta]) => [key, meta.description])
+);
+
+function evaluateClientRolePolicy(
+  client: Pick<OAuthClientRecord, 'client_id' | 'ecosystem_app_key' | 'name'>,
+  scopes: string[],
+  userRole: AppRole | null
+): {
+  requiresDeveloperRole: boolean;
+  requiredRoles: AppRole[];
+  roleLabel: string;
+  currentUserRole: AppRole | null;
+  currentUserRoleLabel: string | null;
+  eligible: boolean;
+  isAdminOverride: boolean;
+  denialReason: string | null;
+} {
+  const requiresDeveloperRole =
+    client.client_id === DEVELOPER_CONSOLE_CLIENT_ID ||
+    client.ecosystem_app_key === 'looma_developer' ||
+    scopes.some((s) => s.startsWith('developer:'));
+
+  if (!requiresDeveloperRole) {
+    return {
+      requiresDeveloperRole: false,
+      requiredRoles: ['user', 'developer', 'admin', 'super_admin'],
+      roleLabel: 'Any active Looma account',
+      currentUserRole: userRole,
+      currentUserRoleLabel: userRole ? getRoleDisplayLabel(userRole) : null,
+      eligible: userRole ? true : false,
+      isAdminOverride: userRole ? isAdminRole(userRole) : false,
+      denialReason: null,
+    };
+  }
+
+  const eligible = userRole ? canAccessDeveloperApp(userRole) : false;
+  const adminOverride = userRole ? isAdminRole(userRole) : false;
+
+  return {
+    requiresDeveloperRole: true,
+    requiredRoles: ['developer', 'admin', 'super_admin'],
+    roleLabel: 'Developer',
+    currentUserRole: userRole,
+    currentUserRoleLabel: userRole ? getRoleDisplayLabel(userRole) : null,
+    eligible,
+    isAdminOverride: adminOverride,
+    denialReason:
+      userRole && !eligible
+        ? `${client.name} requires a Looma Developer account. Switch to another account to continue.`
+        : null,
+  };
+}
 
 function getIssuerForRequest(
   request: { headers: Record<string, unknown>; protocol: string },
   config: AppConfig
 ): string {
   if (process.env.ISSUER_URL || config.isTest) return config.issuerUrl;
-  const host = (request.headers['x-forwarded-host'] || request.headers.host) as string | undefined;
-  const proto =
-    (request.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() ||
-    request.protocol ||
-    'http';
-  if (!host || host === 'localhost:80') return config.issuerUrl;
-  return `${proto}://${host}`;
+  return resolveRequestOrigin(request, config.issuerUrl);
 }
 
 interface OAuthClientRecord {
@@ -67,6 +212,7 @@ interface OAuthClientRecord {
   name: string;
   description: string;
   homepage_url: string;
+  logo_url: string | null;
   client_type: 'first_party' | 'third_party';
   is_confidential: boolean;
   allowed_scopes: string[];
@@ -109,7 +255,7 @@ async function validateAuthorizeParams(
   }
 
   const clientRes = await db.query<OAuthClientRecord>(
-    `SELECT id, client_id, client_secret_hash, name, description, homepage_url,
+    `SELECT id, client_id, client_secret_hash, name, description, homepage_url, logo_url,
             client_type, is_confidential, allowed_scopes, grant_types, approval_status, ecosystem_app_key
      FROM oauth_clients
      WHERE client_id = $1
@@ -244,6 +390,7 @@ export async function registerOAuthRoutes(
         'picture',
         'email',
         'email_verified',
+        'role',
         'account_type',
         'business_name',
       ],
@@ -276,11 +423,12 @@ export async function registerOAuthRoutes(
     search.set('code_challenge_method', 'S256');
     if (validation.state) search.set('state', validation.state);
     if (validation.nonce) search.set('nonce', validation.nonce);
+    if (q.prompt) search.set('prompt', q.prompt);
 
     return reply.redirect(`/oauth/consent?${search.toString()}`);
   });
 
-  // 4. Consent Screen Context API
+  // 4. Dynamic Consent Screen Context API
   app.get('/api/v1/oauth/authorize/context', async (request, reply) => {
     const q = request.query as Record<string, string | undefined>;
     const validation = await validateAuthorizeParams(db, q);
@@ -291,21 +439,77 @@ export async function registerOAuthRoutes(
       });
     }
 
+    const session = await resolveSession(db, config, request);
+    const rolePolicy = evaluateClientRolePolicy(
+      validation.client,
+      validation.scopes,
+      session?.user.role ?? null
+    );
+
+    let existingGrant: { grantedAt: string; lastUsedAt: string; scopes: string[] } | null = null;
+    if (session) {
+      const grantRes = await db.query<{
+        granted_at: string;
+        last_used_at: string;
+        scopes: string[];
+      }>(
+        `SELECT granted_at, last_used_at, scopes
+         FROM application_grants
+         WHERE user_id = $1 AND client_id = $2 AND revoked_at IS NULL
+         LIMIT 1`,
+        [session.user.id, validation.client.id]
+      );
+      if (grantRes.rows[0]) {
+        existingGrant = {
+          grantedAt: grantRes.rows[0].granted_at,
+          lastUsedAt: grantRes.rows[0].last_used_at,
+          scopes: grantRes.rows[0].scopes,
+        };
+      }
+    }
+
+    let redirectHost = validation.redirectUri;
+    try {
+      redirectHost = new URL(validation.redirectUri).host;
+    } catch {
+      // keep raw redirectUri
+    }
+
+    const isDeveloperPortal =
+      validation.client.client_id === DEVELOPER_CONSOLE_CLIENT_ID ||
+      validation.client.ecosystem_app_key === 'looma_developer';
+
+    // Public-safe consent payload: omits internal DB row IDs, role arrays, and admin override flags
     return {
       client: {
-        id: validation.client.id,
         clientId: validation.client.client_id,
         name: validation.client.name,
         description: validation.client.description,
         homepageUrl: validation.client.homepage_url,
+        logoUrl: validation.client.logo_url || null,
         clientType: validation.client.client_type,
-        ecosystemAppKey: validation.client.ecosystem_app_key,
+        isDeveloperPortal,
       },
       redirectUri: validation.redirectUri,
-      scopes: validation.scopes.map((scope) => ({
-        scope,
-        description: SCOPE_DESCRIPTIONS[scope] || `Access ${scope}`,
-      })),
+      redirectHost,
+      scopes: validation.scopes.map((scope) => {
+        const meta = SCOPE_METADATA[scope];
+        return {
+          scope,
+          title: meta?.title || scope,
+          description: meta?.description || `Access ${scope}`,
+          required: meta?.required ?? scope === 'openid',
+        };
+      }),
+      rolePolicy: {
+        requiresDeveloperRole: rolePolicy.requiresDeveloperRole,
+        eligible: rolePolicy.eligible,
+        denialReason: session ? rolePolicy.denialReason : null,
+      },
+      existingGrant: existingGrant
+        ? { grantedAt: existingGrant.grantedAt }
+        : null,
+      prompt: q.prompt || null,
       state: validation.state,
       codeChallenge: validation.codeChallenge,
       nonce: validation.nonce,
@@ -323,6 +527,7 @@ export async function registerOAuthRoutes(
       redirect_uri: z.string().url(),
       response_type: z.literal('code'),
       scope: z.string().min(1),
+      approved_scopes: z.array(z.string().min(1)).optional(),
       state: z.string().optional(),
       code_challenge: z.string().min(43),
       code_challenge_method: z.literal('S256').default('S256'),
@@ -388,9 +593,57 @@ export async function registerOAuthRoutes(
       return { redirectUrl: targetUrl.toString(), approved: false };
     }
 
+    // Resolve granular user-selected scopes (must be a valid subset of requested scopes and retain required ones)
+    let grantedScopes = validation.scopes;
+    if (parsed.data.approved_scopes && parsed.data.approved_scopes.length > 0) {
+      const requestedSet = new Set(validation.scopes);
+      const filtered = Array.from(
+        new Set(parsed.data.approved_scopes.filter((s) => requestedSet.has(s)))
+      );
+      for (const reqScope of validation.scopes) {
+        if (SCOPE_METADATA[reqScope]?.required && !filtered.includes(reqScope)) {
+          filtered.unshift(reqScope);
+        }
+      }
+      if (filtered.length === 0) {
+        return reply.code(400).send({
+          error: 'invalid_scope',
+          message: 'At least one requested permission must be approved.',
+        });
+      }
+      grantedScopes = filtered;
+    }
+
+    // Strict server-side RBAC check on OAuth Consent approval
+    const rolePolicy = evaluateClientRolePolicy(validation.client, grantedScopes, auth.user.role);
+    if (!rolePolicy.eligible) {
+      await recordSecurityEvent(db, {
+        userId: auth.user.id,
+        clientId: validation.client.id,
+        eventType: 'oauth_role_denied',
+        severity: 'warning',
+        ipAddress,
+        userAgent,
+        metadata: { currentRole: auth.user.role, requiredRoles: rolePolicy.requiredRoles },
+      });
+      return reply.code(403).send({
+        error: 'role_not_authorized',
+        requiredRoles: rolePolicy.requiredRoles,
+        currentRole: auth.user.role,
+        message:
+          rolePolicy.denialReason ||
+          'Your account role is not permitted to authorize this application.',
+      });
+    }
+
     const rawCode = generateOpaqueToken(32);
     const codeHash = hashOpaqueToken(rawCode, config.tokenPepper);
     const expiresAt = new Date(Date.now() + 180_000).toISOString(); // 3-minute auth code TTL
+    const membershipRole = isAdminRole(auth.user.role)
+      ? 'admin'
+      : auth.user.role === 'developer'
+      ? 'developer'
+      : 'user';
 
     await db.withTransaction(async (tx) => {
       await tx.query(
@@ -403,7 +656,7 @@ export async function registerOAuthRoutes(
           validation.client.id,
           auth.user.id,
           validation.redirectUri,
-          validation.scopes.join(' '),
+          grantedScopes.join(' '),
           validation.codeChallenge,
           validation.nonce,
           expiresAt,
@@ -416,6 +669,7 @@ export async function registerOAuthRoutes(
          VALUES ($1, $2, $3, $4::jsonb, $5, $6, NOW(), NOW(), NULL)
          ON CONFLICT (user_id, client_id) DO UPDATE
            SET scopes = EXCLUDED.scopes,
+               membership_role = EXCLUDED.membership_role,
                business_context = EXCLUDED.business_context,
                last_used_at = NOW(),
                revoked_at = NULL`,
@@ -423,8 +677,8 @@ export async function registerOAuthRoutes(
           generateId('grt'),
           auth.user.id,
           validation.client.id,
-          JSON.stringify(validation.scopes),
-          auth.user.role === 'super_admin' ? 'admin' : 'member',
+          JSON.stringify(grantedScopes),
+          membershipRole,
           auth.user.accountType === 'business' ? auth.user.businessName : null,
         ]
       );
@@ -436,7 +690,7 @@ export async function registerOAuthRoutes(
           generateId('cns'),
           auth.user.id,
           validation.client.id,
-          JSON.stringify(validation.scopes),
+          JSON.stringify(grantedScopes),
           ipAddress,
           userAgent,
         ]
@@ -449,7 +703,7 @@ export async function registerOAuthRoutes(
         severity: 'info',
         ipAddress,
         userAgent,
-        metadata: { scopes: validation.scopes },
+        metadata: { scopes: grantedScopes, role: auth.user.role },
       });
     });
 
@@ -460,6 +714,7 @@ export async function registerOAuthRoutes(
       approved: true,
       code: rawCode,
       state: validation.state,
+      scopes: grantedScopes,
       redirectUrl: targetUrl.toString(),
     };
   });
@@ -492,7 +747,7 @@ export async function registerOAuthRoutes(
     }
 
     const clientRes = await db.query<OAuthClientRecord>(
-      `SELECT id, client_id, client_secret_hash, name, client_type, is_confidential, allowed_scopes, approval_status
+      `SELECT id, client_id, client_secret_hash, name, client_type, is_confidential, allowed_scopes, approval_status, ecosystem_app_key
        FROM oauth_clients WHERE client_id = $1 LIMIT 1`,
       [clientId]
     );
@@ -531,6 +786,7 @@ export async function registerOAuthRoutes(
         display_name: string;
         avatar_url: string | null;
         email_verified: boolean;
+        role: AppRole;
         account_type: string;
         business_name: string | null;
         status: string;
@@ -538,7 +794,7 @@ export async function registerOAuthRoutes(
         current_username: string | null;
       }>(
         `SELECT u.id, u.looma_uid, u.first_name, u.last_name, u.display_name, u.avatar_url,
-                u.email_verified, u.account_type, u.business_name, u.status,
+                u.email_verified, u.role, u.account_type, u.business_name, u.status,
                 (SELECT ue.email FROM user_emails ue WHERE ue.user_id = u.id AND ue.is_primary = TRUE LIMIT 1) AS primary_email,
                 (SELECT un.username FROM usernames un WHERE un.user_id = u.id AND un.is_current = TRUE LIMIT 1) AS current_username
          FROM users u WHERE u.id = $1 LIMIT 1`,
@@ -550,10 +806,16 @@ export async function registerOAuthRoutes(
       }
 
       const scopes = params.scope.split(/\s+/).filter(Boolean);
+      const roleCheck = evaluateClientRolePolicy(client, scopes, user.role);
+      if (!roleCheck.eligible) {
+        throw new Error('ROLE_FORBIDDEN');
+      }
+
       const accessJti = generateId('at');
       const accessClaims: Record<string, unknown> = {
         scope: params.scope,
         client_id: client.client_id,
+        role: user.role,
         token_use: 'access',
       };
       if (scopes.includes('business:read')) {
@@ -590,6 +852,7 @@ export async function registerOAuthRoutes(
         const idClaims: Record<string, unknown> = {
           auth_time: Math.floor(params.authTime.getTime() / 1000),
           azp: client.client_id,
+          role: user.role,
         };
         if (params.nonce) idClaims.nonce = params.nonce;
         if (scopes.includes('profile')) {
@@ -597,7 +860,8 @@ export async function registerOAuthRoutes(
           idClaims.given_name = user.first_name;
           idClaims.family_name = user.last_name;
           idClaims.preferred_username = user.current_username;
-          if (user.avatar_url) idClaims.picture = user.avatar_url;
+          const picture = resolvePublicPictureClaim(user.avatar_url, user.looma_uid, issuer);
+          if (picture) idClaims.picture = picture;
         }
         if (scopes.includes('email') && user.primary_email) {
           idClaims.email = user.primary_email;
@@ -750,7 +1014,13 @@ export async function registerOAuthRoutes(
         });
 
         return reply.code(200).send(tokenSet);
-      } catch {
+      } catch (err) {
+        if ((err as Error).message === 'ROLE_FORBIDDEN') {
+          return reply.code(403).send({
+            error: 'access_denied',
+            error_description: 'Your account role is no longer authorized for this application.',
+          });
+        }
         return reply.code(400).send({ error: 'invalid_grant', error_description: 'User account is no longer active.' });
       }
     }
@@ -847,7 +1117,13 @@ export async function registerOAuthRoutes(
         });
 
         return reply.code(200).send(tokenSet);
-      } catch {
+      } catch (err) {
+        if ((err as Error).message === 'ROLE_FORBIDDEN') {
+          return reply.code(403).send({
+            error: 'access_denied',
+            error_description: 'Your account role is no longer authorized for this application.',
+          });
+        }
         return reply.code(400).send({ error: 'invalid_grant', error_description: 'User account is inactive.' });
       }
     }
@@ -926,13 +1202,14 @@ export async function registerOAuthRoutes(
         display_name: string;
         avatar_url: string | null;
         email_verified: boolean;
+        role: AppRole;
         account_type: string;
         business_name: string | null;
         primary_email: string | null;
         current_username: string | null;
       }>(
         `SELECT u.looma_uid, u.first_name, u.last_name, u.display_name, u.avatar_url,
-                u.email_verified, u.account_type, u.business_name,
+                u.email_verified, u.role, u.account_type, u.business_name,
                 (SELECT ue.email FROM user_emails ue WHERE ue.user_id = u.id AND ue.is_primary = TRUE LIMIT 1) AS primary_email,
                 (SELECT un.username FROM usernames un WHERE un.user_id = u.id AND un.is_current = TRUE LIMIT 1) AS current_username
          FROM users u WHERE u.id = $1 AND u.status = 'active' LIMIT 1`,
@@ -946,13 +1223,19 @@ export async function registerOAuthRoutes(
       const scopes = tokenRow.rows[0].scope.split(/\s+/);
       const claims: Record<string, unknown> = {
         sub: user.looma_uid,
+        role: user.role,
       };
       if (scopes.includes('profile')) {
         claims.name = user.display_name;
         claims.given_name = user.first_name;
         claims.family_name = user.last_name;
         claims.preferred_username = user.current_username;
-        if (user.avatar_url) claims.picture = user.avatar_url;
+        const picture = resolvePublicPictureClaim(
+          user.avatar_url,
+          user.looma_uid,
+          getIssuerForRequest(request, config)
+        );
+        if (picture) claims.picture = picture;
       }
       if (scopes.includes('email') && user.primary_email) {
         claims.email = user.primary_email;

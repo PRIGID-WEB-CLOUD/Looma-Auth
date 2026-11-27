@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Mail, ShieldAlert } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, CheckCircle2, Copy, Mail, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import { apiRequest, formatTimestamp, type ApiError } from '../lib/api';
+import { processLocalImageFile } from '../lib/avatarUpload';
 import { useAuth } from '../context/AuthContext';
+import { UserAvatar } from './LoomaBrand';
 import { WorkspaceShell, type NavItem } from './WorkspaceShell';
 import { SecurityCenterSections, type SecuritySectionId } from './SecurityCenterSections';
 import {
@@ -18,11 +20,11 @@ const ACCOUNT_NAV: NavItem[] = [
   { id: 'profile', label: 'Profile & Username', group: 'Identity' },
   { id: 'emails', label: 'Email Addresses', group: 'Identity' },
   { id: 'password', label: 'Password', group: 'Identity' },
-  { id: 'security', label: 'Security Overview', group: 'Security Center' },
-  { id: 'mfa', label: 'Two-Step Verification', group: 'Security Center' },
-  { id: 'passkeys', label: 'Passkeys', group: 'Security Center' },
-  { id: 'recovery-methods', label: 'Recovery Methods', group: 'Security Center' },
-  { id: 'sessions', label: 'Your Devices & Sessions', group: 'Security Center' },
+  { id: 'security', label: 'Security Overview', group: 'Security' },
+  { id: 'mfa', label: 'Two-Step Verification', group: 'Security' },
+  { id: 'passkeys', label: 'Passkeys', group: 'Security' },
+  { id: 'recovery-methods', label: 'Recovery Methods', group: 'Security' },
+  { id: 'sessions', label: 'Your Devices & Sessions', group: 'Security' },
   { id: 'applications', label: 'Connected Applications', group: 'Access & Data' },
   { id: 'privacy', label: 'Privacy & Data', group: 'Access & Data' },
   { id: 'activity', label: 'Account Activity', group: 'Access & Data' },
@@ -40,6 +42,7 @@ export const AccountCenter: React.FC<AccountCenterProps> = ({ navigate }) => {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [overviewMetrics, setOverviewMetrics] = useState<{
     totalEmails: number;
@@ -328,15 +331,6 @@ export const AccountCenter: React.FC<AccountCenterProps> = ({ navigate }) => {
       activeNav={activeSection}
       onSelectNav={setActiveSection}
       navigate={navigate}
-      primaryAction={
-        <button
-          type="button"
-          onClick={() => setActiveSection('security')}
-          className="px-3.5 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          Security Center
-        </button>
-      }
     >
       {isSecuritySub ? (
         <SecurityCenterSections
@@ -371,37 +365,39 @@ export const AccountCenter: React.FC<AccountCenterProps> = ({ navigate }) => {
               </div>
 
               {/* Permanent Identity Metadata Strip */}
-              <div className="bg-white border border-slate-200 rounded-xl p-6 grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div>
+              <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+                <div className="min-w-0">
                   <p className="text-xs text-slate-500">Permanent Looma UID</p>
-                  <div className="mt-1 flex items-center gap-2">
-                    <code className="text-sm font-mono font-medium text-[#0F172A]">{user.loomaUid}</code>
+                  <div className="mt-1 flex items-center gap-2 min-w-0">
+                    <code className="text-sm font-mono font-medium text-[#0F172A] break-all">
+                      {user.loomaUid}
+                    </code>
                     <button
                       type="button"
                       aria-label="Copy Looma UID"
                       onClick={copyLoomaUid}
-                      className="p-1 text-slate-500 hover:text-[#0F172A] rounded cursor-pointer"
+                      className="p-2 -m-1 text-slate-500 hover:text-[#0F172A] rounded shrink-0 cursor-pointer"
                     >
                       {copiedUid ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <p className="text-xs text-slate-500">Account Status &amp; Role</p>
                   <p className="text-sm font-medium text-[#0F172A] mt-1">
                     <span className="text-emerald-700 capitalize">{user.status}</span> ·{' '}
                     <span className="font-mono text-xs">{user.role}</span>
                   </p>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <p className="text-xs text-slate-500">Timestamps</p>
-                  <p className="text-xs text-slate-700 mt-1 tabular-nums">
+                  <p className="text-xs text-slate-700 mt-1 tabular-nums leading-relaxed">
                     Created {formatTimestamp(user.createdAt)} · Last sign-in {formatTimestamp(user.lastAuthAt)}
                   </p>
                 </div>
               </div>
 
-              <form onSubmit={savePersonalInfo} className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <form onSubmit={savePersonalInfo} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label htmlFor="pi-first" className="block text-xs font-medium text-slate-700 mb-1.5">
@@ -498,34 +494,77 @@ export const AccountCenter: React.FC<AccountCenterProps> = ({ navigate }) => {
                 </p>
               </div>
 
-              <form onSubmit={saveProfile} className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-                <div className="flex items-center gap-5">
-                  <img
-                    src={avatarUrl || DEFAULT_AVATAR}
-                    alt={user.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-16 h-16 rounded-full object-cover border border-slate-200 bg-slate-100 shrink-0"
+              <form onSubmit={saveProfile} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5">
+                  <UserAvatar
+                    name={displayName || user.displayName}
+                    avatarUrl={avatarUrl || null}
+                    size="lg"
                   />
-                  <div className="flex-1 space-y-2">
-                    <label htmlFor="prof-avatar" className="block text-xs font-medium text-slate-700">
-                      Profile photograph URL (HTTPS) or use Looma studio preset
-                    </label>
-                    <div className="flex gap-2">
+                  <div className="flex-1 min-w-0 space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
-                        id="prof-avatar"
-                        type="text"
-                        value={avatarUrl}
-                        onChange={(e) => setAvatarUrl(e.target.value)}
-                        placeholder="https://... or /src/assets/images/..."
-                        className="flex-1 px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+                        ref={avatarFileInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        aria-label="Upload local profile image"
+                        className="sr-only"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setError(null);
+                          try {
+                            const encoded = await processLocalImageFile(file);
+                            setAvatarUrl(encoded);
+                            setNotice('Photo ready. Click Save Profile to apply it across all Looma apps.');
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Unable to process image.');
+                          }
+                        }}
                       />
                       <button
                         type="button"
+                        onClick={() => avatarFileInputRef.current?.click()}
+                        className="min-h-[40px] px-3.5 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Upload Photo</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setAvatarUrl(DEFAULT_AVATAR)}
-                        className="px-3 py-2 text-xs font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
+                        className="min-h-[40px] px-3 py-2 text-xs font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
                       >
                         Use Studio Portrait
                       </button>
+                      {avatarUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setAvatarUrl('')}
+                          className="min-h-[40px] px-3 py-2 text-xs font-medium text-red-700 border border-red-200 hover:bg-red-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
+                    <div>
+                      <label htmlFor="prof-avatar" className="block text-[11px] font-medium text-slate-500 mb-1">
+                        Or paste an HTTPS image URL (PNG, JPEG, WebP, or GIF — used across every Looma app)
+                      </label>
+                      <input
+                        id="prof-avatar"
+                        type="text"
+                        value={avatarUrl.startsWith('data:image/') ? '' : avatarUrl}
+                        onChange={(e) => setAvatarUrl(e.target.value)}
+                        placeholder={
+                          avatarUrl.startsWith('data:image/')
+                            ? 'Local image uploaded (click Save Profile to persist)'
+                            : 'https://example.com/photo.jpg'
+                        }
+                        className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-lg"
+                      />
                     </div>
                   </div>
                 </div>
@@ -583,12 +622,12 @@ export const AccountCenter: React.FC<AccountCenterProps> = ({ navigate }) => {
               </form>
 
               {usernameHistory.length > 0 && (
-                <div className="bg-white border border-slate-200 rounded-xl p-6">
+                <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6">
                   <h2 className="text-sm font-semibold text-[#0F172A] mb-3">Username History</h2>
                   <div className="divide-y divide-slate-200 text-sm">
                     {usernameHistory.map((h) => (
-                      <div key={h.id} className="py-2.5 flex items-center justify-between">
-                        <span className="font-mono text-[#0F172A]">@{h.username}</span>
+                      <div key={h.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                        <span className="font-mono text-[#0F172A] break-all">@{h.username}</span>
                         <span className="text-xs text-slate-500 tabular-nums">
                           {h.is_current ? 'Current' : `Released ${formatTimestamp(h.released_at)}`} · Claimed {formatTimestamp(h.created_at)}
                         </span>
@@ -611,9 +650,9 @@ export const AccountCenter: React.FC<AccountCenterProps> = ({ navigate }) => {
 
               <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
                 {emails.map((em) => (
-                  <div key={em.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <p className="text-sm font-medium text-[#0F172A] font-mono">{em.email}</p>
+                  <div key={em.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#0F172A] font-mono break-all">{em.email}</p>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {em.is_primary ? 'Primary' : 'Secondary'} ·{' '}
                         <span className={em.is_verified ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
@@ -670,8 +709,8 @@ export const AccountCenter: React.FC<AccountCenterProps> = ({ navigate }) => {
                 ))}
               </div>
 
-              <form onSubmit={addEmail} className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row gap-3 sm:items-end">
-                <div className="flex-1">
+              <form onSubmit={addEmail} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 flex flex-col sm:flex-row gap-3 sm:items-end">
+                <div className="flex-1 min-w-0">
                   <label htmlFor="add-email" className="block text-xs font-medium text-slate-700 mb-1.5">
                     Add another email address
                   </label>
@@ -706,7 +745,7 @@ export const AccountCenter: React.FC<AccountCenterProps> = ({ navigate }) => {
                 </p>
               </div>
 
-              <form onSubmit={updatePassword} className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 max-w-xl">
+              <form onSubmit={updatePassword} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4 max-w-xl">
                 <div>
                   <label htmlFor="pw-current" className="block text-xs font-medium text-slate-700 mb-1.5">
                     Current password

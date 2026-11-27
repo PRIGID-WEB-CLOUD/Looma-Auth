@@ -27,10 +27,12 @@ import {
 } from '../services/crypto.ts';
 import { getIdentityPolicies } from '../services/policies.ts';
 import { recordSecurityEvent } from '../services/audit.ts';
+import { avatarUrlSchema } from '../services/avatar.ts';
+import { resolveRequestOrigin, resolveWebAuthnContext } from '../services/origin.ts';
 import {
   clearSessionCookie,
   getClientIp,
-  requireAuthenticatedSession,
+  requireUserAppSession,
 } from '../services/sessions.ts';
 
 export interface AccountRouteDeps {
@@ -62,33 +64,8 @@ const profileSchema = z.object({
     .max(32)
     .regex(/^[a-zA-Z0-9._-]+$/),
   bio: z.string().trim().max(320).optional(),
-  avatarUrl: z
-    .string()
-    .trim()
-    .max(500)
-    .optional()
-    .nullable()
-    .refine(
-      (val) => {
-        if (!val) return true;
-        if (val.startsWith('/src/assets/')) return true;
-        try {
-          const parsed = new URL(val);
-          return parsed.protocol === 'https:';
-        } catch {
-          return false;
-        }
-      },
-      { message: 'Avatar URL must be a safe HTTPS URL or built-in Looma asset.' }
-    ),
+  avatarUrl: avatarUrlSchema,
 });
-
-function getRequestOrigin(request: { headers: Record<string, unknown>; protocol: string }, fallback: string): string {
-  const host = (request.headers['x-forwarded-host'] || request.headers.host) as string | undefined;
-  const proto = ((request.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim()) || request.protocol || 'http';
-  if (!host) return fallback;
-  return `${proto}://${host}`;
-}
 
 export async function registerAccountRoutes(
   app: FastifyInstance,
@@ -98,7 +75,7 @@ export async function registerAccountRoutes(
 
   // 1. Account Overview & Security Summary
   app.get('/api/v1/account/overview', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const [emails, sessions, grants, passkeys, mfa, recoveryCodes, recoveryMethods, alerts, cred] =
@@ -164,7 +141,7 @@ export async function registerAccountRoutes(
 
   // 2. Personal Information
   app.patch('/api/v1/account/personal', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const parsed = personalInfoSchema.safeParse(request.body);
@@ -205,7 +182,7 @@ export async function registerAccountRoutes(
 
   // 3. Profile & Username Management
   app.patch('/api/v1/account/profile', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const parsed = profileSchema.safeParse(request.body);
@@ -275,7 +252,7 @@ export async function registerAccountRoutes(
   });
 
   app.get('/api/v1/account/usernames', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const res = await db.query(
       `SELECT id, username, is_current, created_at, released_at
@@ -287,7 +264,7 @@ export async function registerAccountRoutes(
 
   // 4. Email Addresses Management
   app.get('/api/v1/account/emails', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const res = await db.query(
       `SELECT id, email, is_primary, is_verified, verified_at, created_at
@@ -298,7 +275,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/emails', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const body = (request.body || {}) as { email?: string };
     const emailParsed = z.string().trim().email().max(255).safeParse(body.email);
@@ -324,7 +301,7 @@ export async function registerAccountRoutes(
       [emailId, auth.user.id, emailParsed.data, norm, tokenHash, expiresAt]
     );
 
-    const verifyUrl = `${getRequestOrigin(request, config.issuerUrl)}/verify-email?token=${encodeURIComponent(rawToken)}`;
+    const verifyUrl = `${resolveRequestOrigin(request, config.issuerUrl)}/verify-email?token=${encodeURIComponent(rawToken)}`;
     await mailer.send({
       to: emailParsed.data,
       subject: 'Verify your secondary Looma email address',
@@ -352,7 +329,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/emails/:id/resend', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const { id } = request.params as { id: string };
     const res = await db.query<{ id: string; email: string; is_verified: boolean }>(
@@ -372,7 +349,7 @@ export async function registerAccountRoutes(
       [tokenHash, expiresAt, row.id]
     );
 
-    const verifyUrl = `${getRequestOrigin(request, config.issuerUrl)}/verify-email?token=${encodeURIComponent(rawToken)}`;
+    const verifyUrl = `${resolveRequestOrigin(request, config.issuerUrl)}/verify-email?token=${encodeURIComponent(rawToken)}`;
     await mailer.send({
       to: row.email,
       subject: 'Verify your Looma email address',
@@ -385,7 +362,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/emails/:id/primary', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const { id } = request.params as { id: string };
     const res = await db.query<{ id: string; email: string; is_verified: boolean }>(
@@ -419,7 +396,7 @@ export async function registerAccountRoutes(
   });
 
   app.delete('/api/v1/account/emails/:id', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const { id } = request.params as { id: string };
     const res = await db.query<{ id: string; is_primary: boolean }>(
@@ -437,7 +414,7 @@ export async function registerAccountRoutes(
 
   // 5. Password Management
   app.post('/api/v1/account/password', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const body = (request.body || {}) as {
@@ -500,7 +477,7 @@ export async function registerAccountRoutes(
 
   // 6. Two-Step Verification (TOTP + Recovery Codes)
   app.get('/api/v1/account/mfa', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const [methods, codes] = await Promise.all([
@@ -526,7 +503,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/mfa/totp/setup', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const body = (request.body || {}) as { label?: string };
@@ -568,7 +545,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/mfa/totp/confirm', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const body = (request.body || {}) as { methodId?: string; code?: string };
@@ -634,7 +611,7 @@ export async function registerAccountRoutes(
   });
 
   app.delete('/api/v1/account/mfa/totp', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const body = (request.body || {}) as { password?: string };
@@ -662,7 +639,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/recovery-codes/regenerate', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const body = (request.body || {}) as { password?: string };
@@ -698,7 +675,7 @@ export async function registerAccountRoutes(
 
   // 7. Recovery Methods (Backup Email / Recovery Phone)
   app.get('/api/v1/account/recovery-methods', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const res = await db.query(
       `SELECT id, type, masked_target, is_verified, verified_at, created_at
@@ -709,7 +686,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/recovery-methods', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const schema = z.object({
@@ -768,7 +745,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/recovery-methods/:id/verify', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const { id } = request.params as { id: string };
     const body = (request.body || {}) as { code?: string };
@@ -797,7 +774,7 @@ export async function registerAccountRoutes(
   });
 
   app.delete('/api/v1/account/recovery-methods/:id', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const { id } = request.params as { id: string };
     await db.query(`DELETE FROM recovery_methods WHERE id = $1 AND user_id = $2`, [id, auth.user.id]);
@@ -806,7 +783,7 @@ export async function registerAccountRoutes(
 
   // 8. Passkeys (WebAuthn FIDO2)
   app.get('/api/v1/account/passkeys', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const res = await db.query(
       `SELECT id, credential_id, name, device_type, backed_up, transports, created_at, last_used_at
@@ -817,7 +794,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/passkeys/register/options', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const existing = await db.query<{ credential_id: string; transports: string[] }>(
@@ -825,13 +802,7 @@ export async function registerAccountRoutes(
       [auth.user.id]
     );
 
-    const rpID = (() => {
-      try {
-        return new URL(getRequestOrigin(request, config.issuerUrl)).hostname;
-      } catch {
-        return config.webauthnRpId;
-      }
-    })();
+    const { rpID } = resolveWebAuthnContext(request, config.issuerUrl, config.webauthnRpId);
 
     const options = await generateRegistrationOptions({
       rpName: config.webauthnRpName,
@@ -860,7 +831,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/passkeys/register/verify', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const body = (request.body || {}) as { name?: string; response?: Record<string, unknown> };
@@ -874,13 +845,13 @@ export async function registerAccountRoutes(
     }
 
     const { challenge, rpID } = JSON.parse(stored) as { challenge: string; rpID: string };
-    const origin = getRequestOrigin(request, config.issuerUrl);
+    const { expectedOrigins } = resolveWebAuthnContext(request, config.issuerUrl, config.webauthnRpId);
 
     try {
       const verification = await verifyRegistrationResponse({
         response: body.response as never,
         expectedChallenge: challenge,
-        expectedOrigin: origin,
+        expectedOrigin: expectedOrigins,
         expectedRPID: rpID,
       });
 
@@ -930,7 +901,7 @@ export async function registerAccountRoutes(
   });
 
   app.delete('/api/v1/account/passkeys/:id', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const { id } = request.params as { id: string };
     const res = await db.query(`DELETE FROM passkeys WHERE id = $1 AND user_id = $2 RETURNING id`, [
@@ -953,7 +924,7 @@ export async function registerAccountRoutes(
 
   // 9. Your Devices & Active Sessions
   app.get('/api/v1/account/sessions', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const res = await db.query<{
@@ -991,7 +962,7 @@ export async function registerAccountRoutes(
   });
 
   app.delete('/api/v1/account/sessions/:id', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const { id } = request.params as { id: string };
 
@@ -1016,7 +987,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/sessions/revoke-others', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const body = (request.body || {}) as { includeCurrent?: boolean };
@@ -1050,7 +1021,7 @@ export async function registerAccountRoutes(
 
   // 10. Connected Applications & OAuth Consent Grants
   app.get('/api/v1/account/applications', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const res = await db.query(
@@ -1069,7 +1040,7 @@ export async function registerAccountRoutes(
   });
 
   app.delete('/api/v1/account/applications/:clientRowId', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const { clientRowId } = request.params as { clientRowId: string };
 
@@ -1112,7 +1083,7 @@ export async function registerAccountRoutes(
 
   // 11. Account Activity & Security Events
   app.get('/api/v1/account/activity', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const filter = (request.query as { filter?: string })?.filter || 'all';
@@ -1131,7 +1102,7 @@ export async function registerAccountRoutes(
   });
 
   app.post('/api/v1/account/activity/:id/acknowledge', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
     const { id } = request.params as { id: string };
     await db.query(
@@ -1143,7 +1114,7 @@ export async function registerAccountRoutes(
 
   // 12. Privacy & Personal Data Export
   app.get('/api/v1/account/export', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const [emails, usernames, passkeys, grants, consents, events] = await Promise.all([
@@ -1195,7 +1166,7 @@ export async function registerAccountRoutes(
 
   // 13. Account Deletion (Password-verified)
   app.post('/api/v1/account/delete', async (request, reply) => {
-    const auth = await requireAuthenticatedSession(db, config, request, reply);
+    const auth = await requireUserAppSession(db, config, request, reply);
     if (!auth) return;
 
     const body = (request.body || {}) as { password?: string; confirmation?: string };

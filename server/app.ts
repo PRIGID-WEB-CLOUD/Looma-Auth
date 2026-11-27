@@ -40,7 +40,7 @@ export async function buildApp(options: {
   const app = Fastify({
     logger: options.logger ?? !config.isTest,
     trustProxy: true,
-    bodyLimit: 1024 * 1024, // 1 MiB
+    bodyLimit: 2 * 1024 * 1024, // 2 MiB
   });
 
   await app.register(fastifyCookie, {
@@ -82,7 +82,7 @@ export async function buildApp(options: {
   await registerAuthRoutes(app, { db, config, cache, mailer });
   await registerAccountRoutes(app, { db, config, cache, mailer });
   await registerOAuthRoutes(app, { db, config, keys });
-  await registerDeveloperRoutes(app, { db, config });
+  await registerDeveloperRoutes(app, { db, config, keys });
   await registerAdminRoutes(app, { db, config, keys, mailer });
 
   const closeAll = async () => {

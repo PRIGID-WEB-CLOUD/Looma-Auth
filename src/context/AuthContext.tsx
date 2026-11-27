@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiRequest, setCsrfToken } from '../lib/api';
+import type { AppRole } from '../lib/roles';
 
 export interface AuthUser {
   id: string;
@@ -10,7 +11,7 @@ export interface AuthUser {
   username: string;
   email: string;
   emailVerified: boolean;
-  role: 'member' | 'developer' | 'security_admin' | 'super_admin';
+  role: AppRole;
   status: string;
   accountType: 'personal' | 'business';
   businessName: string | null;

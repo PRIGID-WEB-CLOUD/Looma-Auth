@@ -13,6 +13,7 @@ import {
 } from '../services/crypto.ts';
 import { recordAuditLog, recordSecurityEvent, verifyAuditChain } from '../services/audit.ts';
 import { DEFAULT_POLICIES, getIdentityPolicies } from '../services/policies.ts';
+import { APP_ROLES, DEVELOPER_CONSOLE_CLIENT_ID, canAccessDeveloperApp } from '../services/roles.ts';
 import { getClientIp, requireAdminSession } from '../services/sessions.ts';
 
 export interface AdminRouteDeps {
@@ -77,6 +78,7 @@ export async function registerAdminRoutes(
 
     const q = ((request.query as { q?: string })?.q || '').trim().toLowerCase();
     const status = ((request.query as { status?: string })?.status || '').trim();
+    const roleFilter = ((request.query as { role?: string })?.role || '').trim();
 
     const params: unknown[] = [];
     const conditions: string[] = [`u.status != 'deleted'`];
@@ -84,6 +86,11 @@ export async function registerAdminRoutes(
     if (status && ['active', 'suspended', 'locked', 'migration_pending'].includes(status)) {
       params.push(status);
       conditions.push(`u.status = $${params.length}`);
+    }
+
+    if (roleFilter && (APP_ROLES as readonly string[]).includes(roleFilter)) {
+      params.push(roleFilter);
+      conditions.push(`u.role = $${params.length}`);
     }
 
     if (q) {
@@ -96,7 +103,7 @@ export async function registerAdminRoutes(
 
     const res = await db.query(
       `SELECT
-         u.id, u.looma_uid, u.first_name, u.last_name, u.display_name, u.status, u.role,
+         u.id, u.looma_uid, u.first_name, u.last_name, u.display_name, u.avatar_url, u.status, u.role,
          u.account_type, u.business_name, u.email_verified, u.legacy_firebase_uid,
          u.created_at, u.last_auth_at,
          pe.email AS primary_email,
@@ -123,7 +130,7 @@ export async function registerAdminRoutes(
 
     const userRes = await db.query(
       `SELECT
-         u.id, u.looma_uid, u.first_name, u.last_name, u.display_name, u.status, u.role,
+         u.id, u.looma_uid, u.first_name, u.last_name, u.display_name, u.avatar_url, u.status, u.role,
          u.account_type, u.business_name, u.email_verified, u.legacy_firebase_uid,
          u.requires_password_migration, u.created_at, u.updated_at, u.last_auth_at,
          c.failed_attempts, c.locked_until, c.password_changed_at
@@ -175,6 +182,107 @@ export async function registerAdminRoutes(
       grants: grants.rows,
       events: events.rows,
     };
+  });
+
+  app.patch('/api/v1/admin/users/:id/role', async (request, reply) => {
+    const auth = await requireAdminSession(db, config, request, reply);
+    if (!auth) return;
+    const { id } = request.params as { id: string };
+
+    const schema = z.object({
+      role: z.enum(APP_ROLES),
+      reason: z.string().trim().max(240).optional(),
+    });
+    const parsed = schema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'validation_error',
+        message: 'Role must be one of: user, developer, admin, super_admin.',
+      });
+    }
+
+    const beforeRes = await db.query<{ id: string; role: string; looma_uid: string }>(
+      `SELECT id, role, looma_uid FROM users WHERE id = $1 LIMIT 1`,
+      [id]
+    );
+    const target = beforeRes.rows[0];
+    if (!target) {
+      return reply.code(404).send({ error: 'not_found', message: 'User account not found.' });
+    }
+
+    if (id === auth.user.id && parsed.data.role !== auth.user.role) {
+      return reply.code(400).send({
+        error: 'cannot_change_own_role',
+        message: 'Administrators cannot change their own role from the console.',
+      });
+    }
+
+    if (
+      (parsed.data.role === 'super_admin' || target.role === 'super_admin') &&
+      auth.user.role !== 'super_admin'
+    ) {
+      return reply.code(403).send({
+        error: 'super_admin_required',
+        message: 'Only a Super Administrator can assign or modify Super Administrator roles.',
+      });
+    }
+
+    const reason = (parsed.data.reason || `Role updated to ${parsed.data.role}`).slice(0, 240);
+    const ipAddress = getClientIp(request);
+    const userAgent = request.headers['user-agent'] || 'Unknown';
+
+    await db.withTransaction(async (tx) => {
+      await tx.query(`UPDATE users SET role = $1, updated_at = NOW() WHERE id = $2`, [
+        parsed.data.role,
+        id,
+      ]);
+
+      // If Developer Platform access is removed, immediately revoke Developer OAuth tokens & grant
+      if (!canAccessDeveloperApp(parsed.data.role)) {
+        const devClient = await tx.query<{ id: string }>(
+          `SELECT id FROM oauth_clients WHERE client_id = $1 LIMIT 1`,
+          [DEVELOPER_CONSOLE_CLIENT_ID]
+        );
+        const devClientId = devClient.rows[0]?.id;
+        if (devClientId) {
+          await tx.query(
+            `UPDATE access_tokens SET revoked_at = NOW() WHERE user_id = $1 AND client_id = $2 AND revoked_at IS NULL`,
+            [id, devClientId]
+          );
+          await tx.query(
+            `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND client_id = $2 AND revoked_at IS NULL`,
+            [id, devClientId]
+          );
+          await tx.query(
+            `UPDATE application_grants SET revoked_at = NOW() WHERE user_id = $1 AND client_id = $2 AND revoked_at IS NULL`,
+            [id, devClientId]
+          );
+        }
+      }
+
+      await recordSecurityEvent(tx, {
+        userId: id,
+        eventType: 'account_role_updated',
+        severity: 'high',
+        ipAddress,
+        userAgent,
+        metadata: { actorUserId: auth.user.id, fromRole: target.role, toRole: parsed.data.role, reason },
+      });
+
+      await recordAuditLog(tx, {
+        actorUserId: auth.user.id,
+        actorRole: auth.user.role,
+        action: 'user.role_updated',
+        targetType: 'user',
+        targetId: id,
+        reason,
+        beforeState: { role: target.role },
+        afterState: { role: parsed.data.role },
+        ipAddress,
+      });
+    });
+
+    return { updated: true, role: parsed.data.role };
   });
 
   app.post('/api/v1/admin/users/:id/suspend', async (request, reply) => {
@@ -654,7 +762,7 @@ export async function registerAdminRoutes(
         await tx.query(
           `INSERT INTO users
              (id, looma_uid, first_name, last_name, display_name, status, role, email_verified, legacy_firebase_uid, requires_password_migration)
-           VALUES ($1, $2, $3, $4, $5, 'migration_pending', 'member', $6, $7, TRUE)`,
+           VALUES ($1, $2, $3, $4, $5, 'migration_pending', 'user', $6, $7, TRUE)`,
           [
             userId,
             loomaUid,
